@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"embed"
@@ -113,6 +114,7 @@ type OrphanedDataCleanupReport struct {
 
 type DB struct {
 	*sql.DB
+	cleanupMu sync.Mutex
 }
 
 func New(path string) (*DB, error) {
@@ -121,25 +123,45 @@ func New(path string) (*DB, error) {
 		return nil, err
 	}
 	if err := db.Ping(); err != nil {
+		db.Close()
 		return nil, err
 	}
 
-	s := &DB{db}
+	if !isInMemorySQLitePath(path) {
+		if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("failed to enable WAL journal mode: %w", err)
+		}
+	}
+
+	s := &DB{DB: db}
 	if err := s.init(); err != nil {
+		db.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
+func isInMemorySQLitePath(path string) bool {
+	return path == ":memory:" || strings.Contains(path, ":memory:") || strings.Contains(path, "mode=memory")
+}
+
 func sqliteDSN(path string) string {
-	if strings.Contains(path, "_foreign_keys=") || strings.Contains(path, "_fk=") {
+	var params []string
+	if !strings.Contains(path, "_foreign_keys=") && !strings.Contains(path, "_fk=") {
+		params = append(params, "_foreign_keys=on")
+	}
+	if !strings.Contains(path, "_busy_timeout=") && !strings.Contains(path, "busy_timeout=") {
+		params = append(params, "_busy_timeout=5000")
+	}
+	if len(params) == 0 {
 		return path
 	}
 	separator := "?"
 	if strings.Contains(path, "?") {
 		separator = "&"
 	}
-	return path + separator + "_foreign_keys=on"
+	return path + separator + strings.Join(params, "&")
 }
 
 func (d *DB) init() error {
@@ -644,6 +666,9 @@ const orphanedDataCleanupBatchLimit = 100000
 const orphanedDataCleanupDeleteChunkSize = 1000
 
 func (d *DB) DeleteOrphanedData() (*OrphanedDataCleanupReport, error) {
+	d.cleanupMu.Lock()
+	defer d.cleanupMu.Unlock()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 	defer cancel()
 
@@ -653,8 +678,15 @@ func (d *DB) DeleteOrphanedData() (*OrphanedDataCleanupReport, error) {
 	}
 	defer conn.Close()
 
+	var prevBusyTimeout int
+	hasPrevBusyTimeout := conn.QueryRowContext(ctx, `PRAGMA busy_timeout`).Scan(&prevBusyTimeout) == nil
 	if _, err := conn.ExecContext(ctx, `PRAGMA busy_timeout = 1000`); err != nil {
 		return nil, err
+	}
+	if hasPrevBusyTimeout {
+		defer func() {
+			_, _ = conn.ExecContext(context.Background(), fmt.Sprintf(`PRAGMA busy_timeout = %d`, prevBusyTimeout))
+		}()
 	}
 
 	report := &OrphanedDataCleanupReport{BatchLimit: orphanedDataCleanupBatchLimit}
@@ -826,13 +858,20 @@ func deleteOrphanedRowIDChunk(ctx context.Context, conn *sql.Conn, table string,
 }
 
 func deleteOrphanedRowIDChunkOnce(ctx context.Context, conn *sql.Conn, table string, rowIDs []int64) (int64, error) {
+	if len(rowIDs) == 0 {
+		return 0, nil
+	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
 
-	result, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE rowid IN (`+placeholders(len(rowIDs))+`)`, int64sToAnys(rowIDs)...)
+	result, err := tx.ExecContext(
+		ctx,
+		`DELETE FROM `+table+` WHERE rowid IN (`+placeholders(len(rowIDs))+`) AND target_id NOT IN (SELECT id FROM targets)`,
+		int64sToAnys(rowIDs)...,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -954,24 +993,35 @@ func (d *DB) GetDashboardGraphs(dashboardID int64) ([]DashboardGraph, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
 	var graphs []DashboardGraph
 	for rows.Next() {
 		var g DashboardGraph
 		if err := rows.Scan(&g.ID, &g.DashboardID, &g.Title, &g.Position); err != nil {
+			rows.Close()
 			return nil, err
 		}
+		graphs = append(graphs, g)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+
+	for i := range graphs {
 		// Fetch target IDs and names for this graph
 		targetRows, err := d.Query(`
 			SELECT dgt.target_id, t.name 
 			FROM dashboard_graph_targets dgt
 			JOIN targets t ON dgt.target_id = t.id 
-			WHERE dgt.graph_id = ?`, g.ID)
+			WHERE dgt.graph_id = ?`, graphs[i].ID)
 		if err != nil {
 			return nil, err
 		}
-		g.TargetNames = make(map[int64]string)
+		graphs[i].TargetNames = make(map[int64]string)
 		for targetRows.Next() {
 			var tid int64
 			var tName string
@@ -979,11 +1029,16 @@ func (d *DB) GetDashboardGraphs(dashboardID int64) ([]DashboardGraph, error) {
 				targetRows.Close()
 				return nil, err
 			}
-			g.TargetIDs = append(g.TargetIDs, tid)
-			g.TargetNames[tid] = tName
+			graphs[i].TargetIDs = append(graphs[i].TargetIDs, tid)
+			graphs[i].TargetNames[tid] = tName
 		}
-		targetRows.Close()
-		graphs = append(graphs, g)
+		if err := targetRows.Err(); err != nil {
+			targetRows.Close()
+			return nil, err
+		}
+		if err := targetRows.Close(); err != nil {
+			return nil, err
+		}
 	}
 	return graphs, nil
 }

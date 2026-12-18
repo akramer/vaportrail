@@ -1,8 +1,11 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -762,5 +765,195 @@ func TestTDigestStats_EstimatedTotalBytes(t *testing.T) {
 	expectedEstimate3600 := int64(17520000)
 	if stat3600.EstimatedTotalBytes != expectedEstimate3600 {
 		t.Errorf("Expected EstimatedTotalBytes %d, got %d", expectedEstimate3600, stat3600.EstimatedTotalBytes)
+	}
+}
+
+func TestGetDashboardGraphsSingleConnMemoryDB(t *testing.T) {
+	d, err := New(":memory:")
+	if err != nil {
+		t.Fatalf("Failed to create db: %v", err)
+	}
+	defer d.Close()
+	d.SetMaxOpenConns(1)
+
+	target1ID, err := d.AddTarget(&Target{Name: "alpha", Address: "alpha.example", ProbeType: "http"})
+	if err != nil {
+		t.Fatalf("AddTarget alpha failed: %v", err)
+	}
+	target2ID, err := d.AddTarget(&Target{Name: "beta", Address: "beta.example", ProbeType: "http"})
+	if err != nil {
+		t.Fatalf("AddTarget beta failed: %v", err)
+	}
+
+	dashID, err := d.AddDashboard(&Dashboard{Name: "single-conn-dash"})
+	if err != nil {
+		t.Fatalf("AddDashboard failed: %v", err)
+	}
+	graph1ID, err := d.AddDashboardGraph(&DashboardGraph{DashboardID: dashID, Title: "g1", Position: 0})
+	if err != nil {
+		t.Fatalf("AddDashboardGraph g1 failed: %v", err)
+	}
+	graph2ID, err := d.AddDashboardGraph(&DashboardGraph{DashboardID: dashID, Title: "g2", Position: 1})
+	if err != nil {
+		t.Fatalf("AddDashboardGraph g2 failed: %v", err)
+	}
+	if err := d.SetGraphTargets(graph1ID, []int64{target1ID}); err != nil {
+		t.Fatalf("SetGraphTargets g1 failed: %v", err)
+	}
+	if err := d.SetGraphTargets(graph2ID, []int64{target1ID, target2ID}); err != nil {
+		t.Fatalf("SetGraphTargets g2 failed: %v", err)
+	}
+
+	done := make(chan struct{})
+	var graphs []DashboardGraph
+	var getErr error
+	go func() {
+		defer close(done)
+		graphs, getErr = d.GetDashboardGraphs(dashID)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("GetDashboardGraphs deadlocked with SetMaxOpenConns(1)")
+	}
+
+	if getErr != nil {
+		t.Fatalf("GetDashboardGraphs failed: %v", getErr)
+	}
+	if len(graphs) != 2 {
+		t.Fatalf("Expected 2 graphs, got %d", len(graphs))
+	}
+	if len(graphs[0].TargetIDs) != 1 || graphs[0].TargetIDs[0] != target1ID || graphs[0].TargetNames[target1ID] != "alpha" {
+		t.Fatalf("Unexpected targets for graph 1: %+v", graphs[0])
+	}
+	if len(graphs[1].TargetIDs) != 2 || graphs[1].TargetNames[target1ID] != "alpha" || graphs[1].TargetNames[target2ID] != "beta" {
+		t.Fatalf("Unexpected targets for graph 2: %+v", graphs[1])
+	}
+}
+
+func TestFileBackedDBEnablesWALAndBusyTimeout(t *testing.T) {
+	tmpPath := filepath.Join(t.TempDir(), "test.db")
+	d, err := New(tmpPath)
+	if err != nil {
+		t.Fatalf("Failed to create file-backed db: %v", err)
+	}
+	defer d.Close()
+
+	var journalMode string
+	if err := d.QueryRow(`PRAGMA journal_mode`).Scan(&journalMode); err != nil {
+		t.Fatalf("PRAGMA journal_mode failed: %v", err)
+	}
+	if !strings.EqualFold(journalMode, "wal") {
+		t.Fatalf("Expected WAL journal_mode, got %q", journalMode)
+	}
+
+	var busyTimeout int
+	if err := d.QueryRow(`PRAGMA busy_timeout`).Scan(&busyTimeout); err != nil {
+		t.Fatalf("PRAGMA busy_timeout failed: %v", err)
+	}
+	if busyTimeout != 5000 {
+		t.Fatalf("Expected busy_timeout 5000, got %d", busyTimeout)
+	}
+}
+
+func TestDeleteOrphanedRowIDChunkOnceProtectsLiveTargetRows(t *testing.T) {
+	d, err := New(":memory:")
+	if err != nil {
+		t.Fatalf("Failed to create db: %v", err)
+	}
+	defer d.Close()
+	d.SetMaxOpenConns(1)
+
+	liveTargetID, err := d.AddTarget(&Target{Name: "live", Address: "live.example", ProbeType: "http"})
+	if err != nil {
+		t.Fatalf("AddTarget failed: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+
+	if err := d.AddRawResults([]RawResult{{Time: now, TargetID: liveTargetID, Latency: 42}}); err != nil {
+		t.Fatalf("AddRawResults failed: %v", err)
+	}
+	if err := d.AddAggregatedResult(&AggregatedResult{
+		Time:          now,
+		TargetID:      liveTargetID,
+		WindowSeconds: 60,
+		TDigestData:   []byte{1, 2, 3},
+	}); err != nil {
+		t.Fatalf("AddAggregatedResult failed: %v", err)
+	}
+
+	// Insert orphaned rows alongside live rows.
+	if _, err := d.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+		t.Fatalf("Disable foreign keys failed: %v", err)
+	}
+	if _, err := d.Exec(`INSERT INTO raw_results (time, target_id, latency) VALUES (?, ?, ?)`, now, int64(999), 10); err != nil {
+		t.Fatalf("Insert orphan raw failed: %v", err)
+	}
+	if _, err := d.Exec(`INSERT INTO aggregated_results (time, target_id, window_seconds, tdigest_data, timeout_count) VALUES (?, ?, ?, ?, ?)`, now, int64(999), 60, []byte{4, 5}, 0); err != nil {
+		t.Fatalf("Insert orphan agg failed: %v", err)
+	}
+	if _, err := d.Exec(`PRAGMA foreign_keys = ON`); err != nil {
+		t.Fatalf("Enable foreign keys failed: %v", err)
+	}
+
+	var liveRawRowID, orphanRawRowID int64
+	if err := d.QueryRow(`SELECT rowid FROM raw_results WHERE target_id = ?`, liveTargetID).Scan(&liveRawRowID); err != nil {
+		t.Fatalf("Query live raw rowid failed: %v", err)
+	}
+	if err := d.QueryRow(`SELECT rowid FROM raw_results WHERE target_id = ?`, int64(999)).Scan(&orphanRawRowID); err != nil {
+		t.Fatalf("Query orphan raw rowid failed: %v", err)
+	}
+
+	var liveAggRowID, orphanAggRowID int64
+	if err := d.QueryRow(`SELECT rowid FROM aggregated_results WHERE target_id = ?`, liveTargetID).Scan(&liveAggRowID); err != nil {
+		t.Fatalf("Query live agg rowid failed: %v", err)
+	}
+	if err := d.QueryRow(`SELECT rowid FROM aggregated_results WHERE target_id = ?`, int64(999)).Scan(&orphanAggRowID); err != nil {
+		t.Fatalf("Query orphan agg rowid failed: %v", err)
+	}
+
+	ctx := context.Background()
+	conn, err := d.Conn(ctx)
+	if err != nil {
+		t.Fatalf("Conn failed: %v", err)
+	}
+	defer conn.Close()
+
+	// Pass BOTH live and orphaned rowids; only the orphaned row may be deleted.
+	rawDeleted, err := deleteOrphanedRowIDChunkOnce(ctx, conn, "raw_results", []int64{liveRawRowID, orphanRawRowID})
+	if err != nil {
+		t.Fatalf("deleteOrphanedRowIDChunkOnce(raw_results) failed: %v", err)
+	}
+	if rawDeleted != 1 {
+		t.Fatalf("Expected 1 orphaned raw row deleted, got %d", rawDeleted)
+	}
+
+	aggDeleted, err := deleteOrphanedRowIDChunkOnce(ctx, conn, "aggregated_results", []int64{liveAggRowID, orphanAggRowID})
+	if err != nil {
+		t.Fatalf("deleteOrphanedRowIDChunkOnce(aggregated_results) failed: %v", err)
+	}
+	if aggDeleted != 1 {
+		t.Fatalf("Expected 1 orphaned aggregated row deleted, got %d", aggDeleted)
+	}
+
+	// Pass only the live rowids; nothing may be deleted.
+	rawDeletedAgain, err := deleteOrphanedRowIDChunkOnce(ctx, conn, "raw_results", []int64{liveRawRowID})
+	if err != nil {
+		t.Fatalf("deleteOrphanedRowIDChunkOnce(raw_results live-only) failed: %v", err)
+	}
+	if rawDeletedAgain != 0 {
+		t.Fatalf("Expected 0 live raw rows deleted, got %d", rawDeletedAgain)
+	}
+
+	var liveRawCount, liveAggCount int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM raw_results WHERE target_id = ?`, liveTargetID).Scan(&liveRawCount); err != nil {
+		t.Fatalf("Count live raw rows failed: %v", err)
+	}
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM aggregated_results WHERE target_id = ?`, liveTargetID).Scan(&liveAggCount); err != nil {
+		t.Fatalf("Count live agg rows failed: %v", err)
+	}
+	if liveRawCount != 1 || liveAggCount != 1 {
+		t.Fatalf("Expected live rows to remain intact, got raw=%d agg=%d", liveRawCount, liveAggCount)
 	}
 }
