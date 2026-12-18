@@ -53,13 +53,15 @@ const VaporTrail = (function () {
      */
     function getTimeParamsFromURL() {
         const params = new URLSearchParams(window.location.search);
-        const start = params.get('start');
-        const end = params.get('end');
-        if (start && end) {
-            return {
-                start: new Date(start),
-                end: new Date(end)
-            };
+        const startParam = params.get('start');
+        const endParam = params.get('end');
+        if (startParam && endParam) {
+            const start = new Date(startParam);
+            const end = new Date(endParam);
+            if (isNaN(start.getTime()) || isNaN(end.getTime())) {
+                return null;
+            }
+            return { start, end };
         }
         return null;
     }
@@ -76,8 +78,38 @@ const VaporTrail = (function () {
         window.history.pushState({}, '', url);
     }
 
-    // Debounce timer for zoom events (shared across all charts)
-    let zoomDebounceTimer = null;
+    /**
+     * Debounce zoom completion callback per chart instance
+     */
+    function scheduleZoomComplete(chart, onZoomComplete) {
+        if (!chart) return;
+        if (chart._zoomDebounceTimer) {
+            clearTimeout(chart._zoomDebounceTimer);
+        }
+        chart._zoomDebounceTimer = setTimeout(function () {
+            chart._zoomDebounceTimer = null;
+            if (!chart || !chart.scales || !chart.scales.x) return;
+            if (onZoomComplete) {
+                const { min, max } = chart.scales.x;
+                onZoomComplete(new Date(min), new Date(max));
+            }
+        }, 1000);
+    }
+
+    /**
+     * Plugin to cancel pending per-chart zoom debounce timer on chart destroy
+     */
+    function createZoomCleanupPlugin() {
+        return {
+            id: 'zoomDebounceCleanup',
+            beforeDestroy: (chart) => {
+                if (chart._zoomDebounceTimer) {
+                    clearTimeout(chart._zoomDebounceTimer);
+                    chart._zoomDebounceTimer = null;
+                }
+            }
+        };
+    }
 
     // ============================================
     // DATA PROCESSING
@@ -129,27 +161,61 @@ const VaporTrail = (function () {
     /**
      * Create timeout background plugin - draws red backgrounds based on timeout percentage
      */
-    function createTimeoutBackgroundPlugin(data, datasetIndex = 0) {
+    function createTimeoutBackgroundPlugin(data = null, datasetIndex = null) {
         return {
             id: 'customCanvasBackgroundColor',
-            beforeDraw: (chart) => {
-                const { ctx, chartArea } = chart;
-                ctx.save();
-                data.forEach((d, i) => {
-                    const total = d.ProbeCount + d.TimeoutCount;
-                    if (total === 0) return;
-                    const timeoutPct = d.TimeoutCount / total;
+            beforeDatasetsDraw: (chart) => {
+                const { ctx, chartArea, scales } = chart;
+                if (!chartArea || !scales || !scales.x) return;
+                const xScale = scales.x;
 
-                    const meta = chart.getDatasetMeta(datasetIndex);
-                    const bar = meta.data[i];
-                    if (bar) {
-                        const width = bar.width;
-                        const x = bar.x - width / 2;
-                        const gb = Math.floor(255 * (1 - timeoutPct));
-                        ctx.fillStyle = `rgb(255, ${gb}, ${gb})`;
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
+                ctx.clip();
+
+                const drawDatasetTimeouts = (dsIndex, dsData) => {
+                    if (!chart.isDatasetVisible(dsIndex)) return;
+                    const meta = chart.getDatasetMeta(dsIndex);
+                    if (!meta || meta.hidden || meta.type !== 'bar') return;
+                    const dataset = chart.data.datasets[dsIndex];
+
+                    meta.data.forEach((bar, i) => {
+                        const point = dataset && dataset.data ? dataset.data[i] : null;
+                        const d = (point && point.originalData) || (dsData ? dsData[i] : null);
+                        if (!d) return;
+
+                        const total = (d.ProbeCount || 0) + (d.TimeoutCount || 0);
+                        if (total === 0 || !d.TimeoutCount) return;
+                        const timeoutPct = Math.max(0, Math.min(1, d.TimeoutCount / total));
+
+                        let width = bar.width;
+                        let x = bar.x - width / 2;
+                        if (point && point.originalData && Number.isFinite(point.x)) {
+                            const windowMs = (point.originalData.WindowSeconds || 60) * 1000;
+                            const startPixel = xScale.getPixelForValue(point.x - windowMs / 2);
+                            const endPixel = xScale.getPixelForValue(point.x + windowMs / 2);
+                            const computedWidth = Math.abs(endPixel - startPixel);
+                            if (Number.isFinite(computedWidth) && computedWidth > 0) {
+                                width = computedWidth;
+                                x = Math.min(startPixel, endPixel);
+                            }
+                        }
+                        if (!Number.isFinite(x) || !Number.isFinite(width) || width <= 0) return;
+
+                        ctx.fillStyle = `rgba(255, 0, 0, ${timeoutPct})`;
                         ctx.fillRect(x, chartArea.top, width, chartArea.bottom - chartArea.top);
-                    }
-                });
+                    });
+                };
+
+                if (datasetIndex !== null && datasetIndex !== undefined) {
+                    drawDatasetTimeouts(datasetIndex, data);
+                } else {
+                    chart.data.datasets.forEach((_, dsIndex) => {
+                        drawDatasetTimeouts(dsIndex, dsIndex === 0 ? data : null);
+                    });
+                }
+
                 ctx.restore();
             }
         };
@@ -167,11 +233,16 @@ const VaporTrail = (function () {
             id: pluginId,
             afterDatasetsDraw: (chart) => {
                 const meta = chart.getDatasetMeta(datasetIndex);
-                if (!meta || meta.hidden) return;
+                if (!meta || meta.hidden || !chart.isDatasetVisible(datasetIndex)) return;
 
-                const { ctx, scales } = chart;
+                const { ctx, scales, chartArea } = chart;
+                if (!chartArea) return;
 
                 ctx.save();
+                ctx.beginPath();
+                ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
+                ctx.clip();
+
                 if (hue !== undefined) {
                     ctx.strokeStyle = `hsla(${hue}, 100%, 30%, 0.9)`;
                 } else {
@@ -187,6 +258,7 @@ const VaporTrail = (function () {
                     const medianVal = (d.P50 || 0) / 1000000;
                     const medianY = scales.y.getPixelForValue(medianVal);
                     const width = bar.width;
+                    if (!Number.isFinite(medianY) || !Number.isFinite(bar.x) || !Number.isFinite(width) || width <= 0) return;
                     const x = bar.x - width / 2;
 
                     ctx.beginPath();
@@ -209,11 +281,16 @@ const VaporTrail = (function () {
                 const activeElements = chart.getActiveElements();
                 if (activeElements.length > 0) {
                     const { ctx, chartArea } = chart;
+                    if (!chartArea) return;
                     const activePoint = activeElements[0];
                     const x = activePoint.element.x;
                     const width = activePoint.element.width;
+                    if (!Number.isFinite(x) || !Number.isFinite(width) || width <= 0) return;
 
                     ctx.save();
+                    ctx.beginPath();
+                    ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
+                    ctx.clip();
                     ctx.fillStyle = 'rgba(0, 255, 0, 0.2)';
                     ctx.fillRect(x - width / 2, chartArea.top, width, chartArea.bottom - chartArea.top);
                     ctx.restore();
@@ -288,7 +365,7 @@ const VaporTrail = (function () {
         const topY = scales.y.getPixelForValue(p95Val);
         const bottomY = scales.y.getPixelForValue(p5Val);
 
-        if (Math.abs(topY - bottomY) < 0.1) {
+        if (!Number.isFinite(topY) || !Number.isFinite(bottomY) || Math.abs(topY - bottomY) < 0.1) {
             if (hue !== undefined) {
                 return `hsla(${hue}, 90%, 40%, ${alpha})`;
             }
@@ -302,7 +379,9 @@ const VaporTrail = (function () {
         for (let i = 1; i <= 19; i++) {
             const val = pValues[i];
             const y = scales.y.getPixelForValue(val);
+            if (!Number.isFinite(y)) continue;
             let stop = (y - topY) / (bottomY - topY);
+            if (!Number.isFinite(stop)) continue;
             stop = Math.max(0, Math.min(1, stop));
 
             // Distance from median (i=10) with exponential falloff
@@ -333,6 +412,12 @@ const VaporTrail = (function () {
         }
 
         // Add color stops
+        if (uniqueStops.length === 0) {
+            if (hue !== undefined) {
+                return `hsla(${hue}, 90%, 40%, ${alpha})`;
+            }
+            return 'rgba(0,0,0,1)';
+        }
         uniqueStops.forEach(s => {
             if (hue !== undefined) {
                 gradient.addColorStop(s.stop, `hsla(${hue}, 85%, ${s.lightness}%, ${s.alpha})`);
@@ -360,6 +445,55 @@ const VaporTrail = (function () {
                 return;
             }
 
+            // Build tooltip content BEFORE measuring tooltipEl.offsetWidth
+            if (tooltipModel.body && tooltipModel.dataPoints && tooltipModel.dataPoints.length > 0) {
+                const item = tooltipModel.dataPoints[0];
+                const barData = context.chart.data.datasets[item.datasetIndex].data[item.dataIndex];
+
+                if (!barData) {
+                    tooltipEl.style.display = 'none';
+                    return;
+                }
+
+                let content = '';
+                if (barData.originalData) {
+                    const originalData = barData.originalData;
+                    if (barData.originalTime) {
+                        content += `<div style="font-weight:bold; margin-bottom:5px;">${new Date(barData.originalTime).toLocaleString()}</div>`;
+                    }
+
+                    if (originalData.Percentiles && originalData.Percentiles.length === 21) {
+                        for (let k = 10; k >= 0; k--) {
+                            const p = k * 10;
+                            const idx = k * 2;
+                            const val = originalData.Percentiles[idx] / 1e6;
+                            content += `<div>P${p}: ${val.toFixed(2)} ms</div>`;
+                        }
+                    } else {
+                        content += `<div>Max: ${(originalData.P100 / 1e6).toFixed(2)} ms</div>`;
+                        content += `<div>Median: ${(originalData.P50 / 1e6).toFixed(2)} ms</div>`;
+                        content += `<div>Min: ${(originalData.P0 / 1e6).toFixed(2)} ms</div>`;
+                    }
+                    content += `<hr style="border: 0; border-top: 1px solid #555; margin: 5px 0;">`;
+                    content += `<div>Success: ${originalData.ProbeCount}</div>`;
+                    content += `<div>Timeout: ${originalData.TimeoutCount}</div>`;
+                } else {
+                    // Raw scatter point
+                    if (barData.x !== undefined) {
+                        content += `<div style="font-weight:bold; margin-bottom:5px;">${new Date(barData.x).toLocaleString()}</div>`;
+                    }
+                    if (typeof barData.y === 'number' && Number.isFinite(barData.y)) {
+                        content += `<div>Latency: ${barData.y.toFixed(2)} ms</div>`;
+                    }
+                }
+
+                tooltipEl.innerHTML = content;
+            }
+
+            // Reveal hidden to measure actual offsetWidth on first hover
+            tooltipEl.style.visibility = 'hidden';
+            tooltipEl.style.display = 'block';
+
             // Smart relative positioning (5% offset, prefer left)
             const offset = context.chart.width * 0.05;
             const tooltipWidth = tooltipEl.offsetWidth;
@@ -376,39 +510,7 @@ const VaporTrail = (function () {
                 tooltipEl.style.right = 'auto';
             }
 
-            // Build tooltip content
-            if (tooltipModel.body) {
-                const item = tooltipModel.dataPoints[0];
-                const barData = context.chart.data.datasets[item.datasetIndex].data[item.dataIndex];
-                const originalData = data[item.dataIndex];
-
-                if (!originalData) return;
-
-                let content = '';
-                if (barData.originalTime) {
-                    content += `<div style="font-weight:bold; margin-bottom:5px;">${new Date(barData.originalTime).toLocaleString()}</div>`;
-                }
-
-                if (originalData.Percentiles && originalData.Percentiles.length === 21) {
-                    for (let k = 10; k >= 0; k--) {
-                        const p = k * 10;
-                        const idx = k * 2;
-                        const val = originalData.Percentiles[idx] / 1e6;
-                        content += `<div>P${p}: ${val.toFixed(2)} ms</div>`;
-                    }
-                } else {
-                    content += `<div>Max: ${(originalData.P100 / 1e6).toFixed(2)} ms</div>`;
-                    content += `<div>Median: ${(originalData.P50 / 1e6).toFixed(2)} ms</div>`;
-                    content += `<div>Min: ${(originalData.P0 / 1e6).toFixed(2)} ms</div>`;
-                }
-                content += `<hr style="border: 0; border-top: 1px solid #555; margin: 5px 0;">`;
-                content += `<div>Success: ${originalData.ProbeCount}</div>`;
-                content += `<div>Timeout: ${originalData.TimeoutCount}</div>`;
-
-                tooltipEl.innerHTML = content;
-            }
-
-            tooltipEl.style.display = 'block';
+            tooltipEl.style.visibility = 'visible';
         };
     }
 
@@ -423,23 +525,7 @@ const VaporTrail = (function () {
                 return;
             }
 
-            // Smart relative positioning (5% offset, prefer left)
-            const offset = context.chart.width * 0.05;
-            const tooltipWidth = tooltipEl.offsetWidth;
-            const chartLeft = context.chart.chartArea.left;
-            const caretX = tooltipModel.caretX;
-
-            let targetLeft = caretX - offset - tooltipWidth;
-
-            if (targetLeft < chartLeft) {
-                tooltipEl.style.left = (caretX + offset) + 'px';
-                tooltipEl.style.right = 'auto';
-            } else {
-                tooltipEl.style.left = targetLeft + 'px';
-                tooltipEl.style.right = 'auto';
-            }
-
-            // Build tooltip content from all data points at this index
+            // Build tooltip content BEFORE measuring tooltipEl.offsetWidth
             if (tooltipModel.body && tooltipModel.dataPoints && tooltipModel.dataPoints.length > 0) {
                 const firstPoint = tooltipModel.dataPoints[0];
                 const barData = context.chart.data.datasets[firstPoint.datasetIndex].data[firstPoint.dataIndex];
@@ -466,7 +552,27 @@ const VaporTrail = (function () {
                 tooltipEl.innerHTML = content;
             }
 
+            // Reveal hidden to measure actual offsetWidth on first hover
+            tooltipEl.style.visibility = 'hidden';
             tooltipEl.style.display = 'block';
+
+            // Smart relative positioning (5% offset, prefer left)
+            const offset = context.chart.width * 0.05;
+            const tooltipWidth = tooltipEl.offsetWidth;
+            const chartLeft = context.chart.chartArea.left;
+            const caretX = tooltipModel.caretX;
+
+            let targetLeft = caretX - offset - tooltipWidth;
+
+            if (targetLeft < chartLeft) {
+                tooltipEl.style.left = (caretX + offset) + 'px';
+                tooltipEl.style.right = 'auto';
+            } else {
+                tooltipEl.style.left = targetLeft + 'px';
+                tooltipEl.style.right = 'auto';
+            }
+
+            tooltipEl.style.visibility = 'visible';
         };
     }
 
@@ -522,6 +628,7 @@ const VaporTrail = (function () {
             return renderLineChart(ctx, {
                 data,
                 range,
+                useLogScale,
                 rawData,
                 targetsMap,
                 onZoomComplete,
@@ -548,6 +655,10 @@ const VaporTrail = (function () {
         const plugins = [];
 
         if (multiTarget) {
+            // Run barWidthFix before timeout background so widths are always exact
+            plugins.push(createBarWidthFixPlugin());
+            plugins.push(createTimeoutBackgroundPlugin());
+
             // Multi-target mode (dashboard view)
             for (let i = 0; i < data.length; i++) {
                 const { targetId, data: targetData } = data[i];
@@ -583,20 +694,10 @@ const VaporTrail = (function () {
                     hue,
                     pluginId: `medianLine_${i}_${targetId}`
                 }));
-
-                // Add bar width fix plugin once (for first dataset)
-                if (i === 0) {
-                    plugins.push(createBarWidthFixPlugin());
-                }
-
-                if (i === 0) {
-                    plugins.push(createTimeoutBackgroundPlugin(targetData, 0));
-                }
             }
         } else {
             // Single-target mode
             const barData = transformToBarData(data);
-            const suggestedYMax = calculateSuggestedYMax([data]);
 
             datasets.push({
                 label: 'Latency Range',
@@ -641,11 +742,14 @@ const VaporTrail = (function () {
                 }
             }
 
+            // Run barWidthFix before timeout background so widths are always exact
+            plugins.push(createBarWidthFixPlugin());
             plugins.push(createTimeoutBackgroundPlugin(data));
             plugins.push(createHoverHighlightPlugin());
             plugins.push(createMedianLinePlugin(data));
-            plugins.push(createBarWidthFixPlugin());
         }
+
+        plugins.push(createZoomCleanupPlugin());
 
         // Calculate Y-axis max
         const dataArrays = multiTarget ? data.map(d => d.data) : [data];
@@ -656,7 +760,7 @@ const VaporTrail = (function () {
             animation: animate ? {} : false,
             responsive: true,
             maintainAspectRatio: false,
-            interaction: { mode: 'index', intersect: false },
+            interaction: { mode: multiTarget ? 'x' : 'index', intersect: false },
             scales: {
                 x: {
                     type: 'time',
@@ -681,6 +785,11 @@ const VaporTrail = (function () {
                         enabled: true,
                         mode: 'x',
                         onPanComplete: function ({ chart }) {
+                            if (!chart || !chart.scales || !chart.scales.x) return;
+                            if (chart._zoomDebounceTimer) {
+                                clearTimeout(chart._zoomDebounceTimer);
+                                chart._zoomDebounceTimer = null;
+                            }
                             if (onZoomComplete) {
                                 const { min, max } = chart.scales.x;
                                 onZoomComplete(new Date(min), new Date(max));
@@ -701,14 +810,8 @@ const VaporTrail = (function () {
                         },
                         mode: 'x',
                         onZoomComplete: function ({ chart }) {
-                            // Debounce zoom callback to avoid rapid reloads during wheel zoom
-                            clearTimeout(zoomDebounceTimer);
-                            zoomDebounceTimer = setTimeout(function () {
-                                if (onZoomComplete) {
-                                    const { min, max } = chart.scales.x;
-                                    onZoomComplete(new Date(min), new Date(max));
-                                }
-                            }, 1000);
+                            // Debounce zoom callback per chart instance
+                            scheduleZoomComplete(chart, onZoomComplete);
                         }
                     }
                 },
@@ -722,7 +825,8 @@ const VaporTrail = (function () {
                                 fillStyle: `hsla(${(i * 137) % 360}, 80%, 50%, 0.8)`,
                                 strokeStyle: `hsla(${(i * 137) % 360}, 80%, 40%, 1)`,
                                 lineWidth: 1,
-                                hidden: false,
+                                hidden: !chart.isDatasetVisible(i),
+                                datasetIndex: i,
                                 index: i
                             }));
                         }
@@ -806,6 +910,7 @@ const VaporTrail = (function () {
         const {
             data,
             range,
+            useLogScale = false,
             rawData,
             targetsMap,
             onZoomComplete,
@@ -814,6 +919,7 @@ const VaporTrail = (function () {
         } = options;
 
         const datasets = [];
+        const plugins = [createZoomCleanupPlugin()];
 
         if (multiTarget) {
             const colors = ['#FF0000', '#00FF00', '#0000FF', '#FF00FF', '#00FFFF', '#FFFF00'];
@@ -822,7 +928,10 @@ const VaporTrail = (function () {
                 const color = colors[i % colors.length];
                 const targetName = targetsMap[targetId] || `Target ${targetId}`;
 
-                const p50Data = targetData.map(d => ({ x: d.Time, y: (d.P50) / 1000000 }));
+                const p50Data = targetData.map(d => ({
+                    x: d.Time,
+                    y: d.ProbeCount === 0 ? null : (d.P50) / 1000000
+                }));
 
                 datasets.push({
                     label: `${targetName} P50`,
@@ -837,9 +946,18 @@ const VaporTrail = (function () {
             }
         } else {
             // Single target - full line chart
-            const p0Data = data.map(d => ({ x: d.Time, y: (d.P0 || d.MinNS) / 1000000 }));
-            const p50Data = data.map(d => ({ x: d.Time, y: (d.P50) / 1000000 }));
-            const p100Data = data.map(d => ({ x: d.Time, y: (d.P100 || d.MaxNS) / 1000000 }));
+            const p0Data = data.map(d => ({
+                x: d.Time,
+                y: d.ProbeCount === 0 ? null : (d.P0 || d.MinNS) / 1000000
+            }));
+            const p50Data = data.map(d => ({
+                x: d.Time,
+                y: d.ProbeCount === 0 ? null : (d.P50) / 1000000
+            }));
+            const p100Data = data.map(d => ({
+                x: d.Time,
+                y: d.ProbeCount === 0 ? null : (d.P100 || d.MaxNS) / 1000000
+            }));
             const timeoutPercentageData = data.map(d => {
                 const total = d.ProbeCount + d.TimeoutCount;
                 return { x: d.Time, y: total > 0 ? (d.TimeoutCount / total) * 100 : 0 };
@@ -882,19 +1000,21 @@ const VaporTrail = (function () {
             animation: animate ? {} : false,
             responsive: true,
             maintainAspectRatio: false,
-            interaction: { mode: 'index', intersect: false },
+            interaction: { mode: multiTarget ? 'x' : 'index', intersect: false },
             scales: {
                 x: {
                     type: 'time',
                     time: { displayFormats: TIME_DISPLAY_FORMATS },
                     grid: { display: false },
+                    min: range.start.toISOString(),
+                    max: range.end.toISOString(),
                     ticks: { maxRotation: 45, minRotation: 0 }
                 },
                 y: {
-                    type: 'linear',
+                    type: useLogScale ? 'logarithmic' : 'linear',
                     display: true,
                     position: 'left',
-                    beginAtZero: true,
+                    beginAtZero: !useLogScale,
                     title: { display: true, text: 'Latency (ms)' }
                 }
             },
@@ -904,6 +1024,11 @@ const VaporTrail = (function () {
                         enabled: true,
                         mode: 'x',
                         onPanComplete: function ({ chart }) {
+                            if (!chart || !chart.scales || !chart.scales.x) return;
+                            if (chart._zoomDebounceTimer) {
+                                clearTimeout(chart._zoomDebounceTimer);
+                                chart._zoomDebounceTimer = null;
+                            }
                             if (onZoomComplete) {
                                 const { min, max } = chart.scales.x;
                                 onZoomComplete(new Date(min), new Date(max));
@@ -924,14 +1049,8 @@ const VaporTrail = (function () {
                         },
                         mode: 'x',
                         onZoomComplete: function ({ chart }) {
-                            // Debounce zoom callback to avoid rapid reloads during wheel zoom
-                            clearTimeout(zoomDebounceTimer);
-                            zoomDebounceTimer = setTimeout(function () {
-                                if (onZoomComplete) {
-                                    const { min, max } = chart.scales.x;
-                                    onZoomComplete(new Date(min), new Date(max));
-                                }
-                            }, 1000);
+                            // Debounce zoom callback per chart instance
+                            scheduleZoomComplete(chart, onZoomComplete);
                         }
                     }
                 },
@@ -955,7 +1074,8 @@ const VaporTrail = (function () {
         return new Chart(chartCtx, {
             type: 'line',
             data: { datasets },
-            options: chartOptions
+            options: chartOptions,
+            plugins
         });
     }
 
