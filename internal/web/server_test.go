@@ -676,6 +676,60 @@ func TestCreatePublicDashboardGeneratesSlug(t *testing.T) {
 	}
 }
 
+func TestEmptyListEndpointsReturnEmptyJSONArray(t *testing.T) {
+	s, database := setupTestServer(t)
+	defer database.Close()
+
+	// Empty targets
+	req := httptest.NewRequest("GET", "/api/targets", nil)
+	rr := httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("Expected status 200 for /api/targets, got %d", rr.Code)
+	}
+	if got := strings.TrimSpace(rr.Body.String()); got != "[]" {
+		t.Fatalf("Expected /api/targets to return [], got %q", got)
+	}
+
+	// Empty dashboards
+	req = httptest.NewRequest("GET", "/api/dashboards", nil)
+	rr = httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("Expected status 200 for /api/dashboards, got %d", rr.Code)
+	}
+	if got := strings.TrimSpace(rr.Body.String()); got != "[]" {
+		t.Fatalf("Expected /api/dashboards to return [], got %q", got)
+	}
+
+	// Create a public dashboard with zero graphs
+	dash := &db.Dashboard{Name: "Empty Dash", IsPublic: true}
+	dashID, err := database.AddDashboard(dash)
+	if err != nil {
+		t.Fatalf("Failed to add dashboard: %v", err)
+	}
+
+	req = httptest.NewRequest("GET", "/api/dashboards/"+strconv.FormatInt(dashID, 10)+"/graphs", nil)
+	rr = httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("Expected status 200 for dashboard graphs, got %d", rr.Code)
+	}
+	if got := strings.TrimSpace(rr.Body.String()); got != "[]" {
+		t.Fatalf("Expected dashboard graphs to return [], got %q", got)
+	}
+
+	req = httptest.NewRequest("GET", "/public/"+dash.PublicSlug+"/graphs", nil)
+	rr = httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("Expected status 200 for public dashboard graphs, got %d", rr.Code)
+	}
+	if got := strings.TrimSpace(rr.Body.String()); got != "[]" {
+		t.Fatalf("Expected public dashboard graphs to return [], got %q", got)
+	}
+}
+
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && s[0:len(substr)] == substr || len(s) > len(substr) && contains(s[1:], substr)
 }

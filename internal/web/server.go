@@ -345,6 +345,9 @@ func (s *Server) handleGetTargets(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if targets == nil {
+		targets = []db.Target{}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(targets)
 }
@@ -763,6 +766,9 @@ func (s *Server) handleGetDashboards(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if dashboards == nil {
+		dashboards = []db.Dashboard{}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(dashboards)
 }
@@ -861,6 +867,9 @@ func (s *Server) handleGetDashboardGraphs(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if graphs == nil {
+		graphs = []db.DashboardGraph{}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -1067,6 +1076,9 @@ func (s *Server) handlePublicDashboardGraphs(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if graphs == nil {
+		graphs = []db.DashboardGraph{}
 	}
 
 	w.Header().Set("Content-Type", "application/json")

@@ -335,11 +335,18 @@
     }
 
     async function loadTargets() {
-        const res = await fetch('/api/targets');
-        const targets = await res.json();
-        if (!targets) targets = [];
-        currentTargets = targets; // Update global targets array
         const targetsDiv = document.getElementById('targets');
+        const res = await fetch('/api/targets');
+        if (!res.ok) {
+            targetsDiv.innerHTML = '<p>Failed to load targets.</p>';
+            return;
+        }
+        const targets = (await res.json()) || [];
+        currentTargets = targets; // Update global targets array
+        if (targets.length === 0) {
+            targetsDiv.innerHTML = '<p>No targets configured yet.</p>';
+            return;
+        }
         targetsDiv.innerHTML = targets.map(t => `
                 <div class="target-card">
                     <h3>${t.Name} (${t.ProbeType})</h3>
