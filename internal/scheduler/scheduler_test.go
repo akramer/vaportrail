@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"fmt"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -211,5 +212,97 @@ func TestScheduler_StopFlushesBufferedRawResults(t *testing.T) {
 	}
 	if results[0].Latency != 123.4 {
 		t.Fatalf("expected latency 123.4, got %v", results[0].Latency)
+	}
+}
+
+func TestDurationFromSeconds(t *testing.T) {
+	cases := []struct {
+		name        string
+		secs        float64
+		defaultSecs float64
+		want        time.Duration
+	}{
+		{"zero uses default", 0, 1.0, time.Second},
+		{"negative uses default", -5, 5.0, 5 * time.Second},
+		{"NaN uses default", math.NaN(), 1.0, time.Second},
+		{"+Inf uses default", math.Inf(1), 5.0, 5 * time.Second},
+		{"-Inf uses default", math.Inf(-1), 5.0, 5 * time.Second},
+		{"sub-millisecond clamped to 1ms", 0.0001, 1.0, time.Millisecond},
+		{"tiny positive clamped to 1ms", 1e-12, 1.0, time.Millisecond},
+		{"overflow clamped to 24h", 1e16, 1.0, 24 * time.Hour},
+		{"exact 1ms", 0.001, 1.0, time.Millisecond},
+		{"normal value", 2.5, 1.0, 2500 * time.Millisecond},
+		{"max 24h", 86400, 1.0, 24 * time.Hour},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := durationFromSeconds(tc.secs, tc.defaultSecs)
+			if got != tc.want {
+				t.Errorf("durationFromSeconds(%v, %v) = %v, want %v", tc.secs, tc.defaultSecs, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestScheduler_RunProbeLoop_SubMillisecondDoesNotPanic(t *testing.T) {
+	database, err := db.New(":memory:")
+	if err != nil {
+		t.Fatalf("Failed to create db: %v", err)
+	}
+	defer database.Close()
+
+	fakeClock := clockwork.NewFakeClock()
+	s := New(database)
+	s.Clock = fakeClock
+
+	probeTimeouts := make(chan time.Duration, 10)
+	s.probeRunner = &MockRunner{
+		RunFn: func(cfg probe.Config) (float64, error) {
+			select {
+			case probeTimeouts <- cfg.Timeout:
+			default:
+			}
+			return 250.0, nil
+		},
+	}
+
+	if err := s.Start(); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer s.Stop()
+
+	target := db.Target{
+		Name:          "SubMillisecondTarget",
+		Address:       "example.com",
+		ProbeType:     "http",
+		ProbeInterval: 0.0001,
+		Timeout:       0.0001,
+	}
+	id, err := database.AddTarget(&target)
+	if err != nil {
+		t.Fatalf("AddTarget failed: %v", err)
+	}
+	target.ID = id
+	s.AddTarget(target)
+
+	// Wait for runProbeLoop to register its ticker, then advance until a probe executes.
+	deadline := time.Now().Add(2 * time.Second)
+	var gotTimeout time.Duration
+	executed := false
+	for time.Now().Before(deadline) && !executed {
+		fakeClock.Advance(time.Millisecond)
+		select {
+		case gotTimeout = <-probeTimeouts:
+			executed = true
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	if !executed {
+		t.Fatal("Expected sub-millisecond target probe to execute cleanly")
+	}
+	if gotTimeout != time.Millisecond {
+		t.Fatalf("Expected clamped timeout of 1ms, got %v", gotTimeout)
 	}
 }

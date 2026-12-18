@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1049,4 +1050,83 @@ func TestHandleUpdateDashboard(t *testing.T) {
 
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && s[0:len(substr)] == substr || len(s) > len(substr) && contains(s[1:], substr)
+}
+
+func TestTargetDurationValidation(t *testing.T) {
+	s, database := setupTestServer(t)
+	defer database.Close()
+
+	// Create a valid baseline target for PUT tests
+	createBody := `{"Name":"ValidTarget","Address":"example.com","ProbeType":"http","ProbeInterval":0,"Timeout":0}`
+	req := httptest.NewRequest("POST", "/api/targets", strings.NewReader(createBody))
+	rr := httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("Expected 201 for valid target with default durations, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var created db.Target
+	if err := json.NewDecoder(rr.Body).Decode(&created); err != nil {
+		t.Fatalf("Failed to decode created target: %v", err)
+	}
+	if created.ProbeInterval != 1.0 || created.Timeout != 5.0 {
+		t.Fatalf("Expected defaults ProbeInterval=1.0, Timeout=5.0, got %v, %v", created.ProbeInterval, created.Timeout)
+	}
+
+	invalidPayloads := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "sub-millisecond ProbeInterval",
+			body: `{"Name":"Bad","Address":"example.com","ProbeType":"http","ProbeInterval":0.0001,"Timeout":5}`,
+		},
+		{
+			name: "negative ProbeInterval",
+			body: `{"Name":"Bad","Address":"example.com","ProbeType":"http","ProbeInterval":-1,"Timeout":5}`,
+		},
+		{
+			name: "overflow ProbeInterval",
+			body: `{"Name":"Bad","Address":"example.com","ProbeType":"http","ProbeInterval":1e16,"Timeout":5}`,
+		},
+		{
+			name: "sub-millisecond Timeout",
+			body: `{"Name":"Bad","Address":"example.com","ProbeType":"http","ProbeInterval":1,"Timeout":0.0001}`,
+		},
+		{
+			name: "negative Timeout",
+			body: `{"Name":"Bad","Address":"example.com","ProbeType":"http","ProbeInterval":1,"Timeout":-1}`,
+		},
+		{
+			name: "overflow Timeout",
+			body: `{"Name":"Bad","Address":"example.com","ProbeType":"http","ProbeInterval":1,"Timeout":1e16}`,
+		},
+	}
+
+	updateURL := "/api/targets/" + strconv.FormatInt(created.ID, 10)
+	for _, tc := range invalidPayloads {
+		t.Run("POST "+tc.name, func(t *testing.T) {
+			req := httptest.NewRequest("POST", "/api/targets", strings.NewReader(tc.body))
+			rr := httptest.NewRecorder()
+			s.router.ServeHTTP(rr, req)
+			if rr.Code != http.StatusBadRequest {
+				t.Errorf("POST %s: expected 400 Bad Request, got %d: %s", tc.name, rr.Code, rr.Body.String())
+			}
+		})
+
+		t.Run("PUT "+tc.name, func(t *testing.T) {
+			req := httptest.NewRequest("PUT", updateURL, strings.NewReader(tc.body))
+			rr := httptest.NewRecorder()
+			s.router.ServeHTTP(rr, req)
+			if rr.Code != http.StatusBadRequest {
+				t.Errorf("PUT %s: expected 400 Bad Request, got %d: %s", tc.name, rr.Code, rr.Body.String())
+			}
+		})
+	}
+
+	// Verify NaN and Inf are rejected directly by validateDurationSeconds.
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if _, err := validateDurationSeconds("probe interval", bad, 1.0); err == nil {
+			t.Errorf("Expected validateDurationSeconds to reject %v", bad)
+		}
+	}
 }

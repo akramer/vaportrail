@@ -158,6 +158,41 @@ func (s *Server) Start() error {
 	return http.ListenAndServe(":"+strconv.Itoa(s.cfg.HTTPPort), s.router)
 }
 
+const (
+	minProbeDurationSeconds = 0.001
+	maxProbeDurationSeconds = 86400.0
+)
+
+func validateTargetDurations(t *db.Target) error {
+	var err error
+	if t.ProbeInterval, err = validateDurationSeconds("probe interval", t.ProbeInterval, 1.0); err != nil {
+		return err
+	}
+	if t.Timeout, err = validateDurationSeconds("timeout", t.Timeout, 5.0); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateDurationSeconds(name string, val, defaultVal float64) (float64, error) {
+	if math.IsNaN(val) || math.IsInf(val, 0) {
+		return 0, fmt.Errorf("invalid %s: must be a finite number", name)
+	}
+	if val == 0 {
+		return defaultVal, nil
+	}
+	if val < 0 {
+		return 0, fmt.Errorf("invalid %s: must be positive", name)
+	}
+	if val < minProbeDurationSeconds {
+		return 0, fmt.Errorf("invalid %s: must be at least %.3f seconds", name, minProbeDurationSeconds)
+	}
+	if val > maxProbeDurationSeconds {
+		return 0, fmt.Errorf("invalid %s: must be at most %.0f seconds", name, maxProbeDurationSeconds)
+	}
+	return val, nil
+}
+
 func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
 	var t db.Target
 	if err := json.NewDecoder(r.Body).Decode(&t); err != nil {
@@ -189,11 +224,9 @@ func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if t.ProbeInterval <= 0 {
-		t.ProbeInterval = 1.0
-	}
-	if t.Timeout <= 0 {
-		t.Timeout = 5.0
+	if err := validateTargetDurations(&t); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 
 	// Check for valid probe type
@@ -288,11 +321,9 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Missing required fields", http.StatusBadRequest)
 		return
 	}
-	if t.ProbeInterval == 0 {
-		t.ProbeInterval = 1.0
-	}
-	if t.Timeout == 0 {
-		t.Timeout = 5.0
+	if err := validateTargetDurations(&t); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 
 	if _, err := probe.GetConfig(t.ProbeType, t.Address); err != nil {

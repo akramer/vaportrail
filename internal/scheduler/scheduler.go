@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"log"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -10,6 +11,28 @@ import (
 
 	"github.com/jonboulle/clockwork"
 )
+
+const (
+	minProbeDuration = time.Millisecond
+	maxProbeDuration = 24 * time.Hour
+)
+
+func durationFromSeconds(secs, defaultSecs float64) time.Duration {
+	if math.IsNaN(secs) || math.IsInf(secs, 0) || secs <= 0 {
+		secs = defaultSecs
+	}
+	if math.IsNaN(secs) || math.IsInf(secs, 0) || secs <= 0 {
+		return minProbeDuration
+	}
+	if secs >= maxProbeDuration.Seconds() {
+		return maxProbeDuration
+	}
+	d := time.Duration(secs * float64(time.Second))
+	if d < minProbeDuration {
+		return minProbeDuration
+	}
+	return d
+}
 
 type Scheduler struct {
 	db          db.Store
@@ -159,16 +182,10 @@ func (s *Scheduler) runProbeLoop(t db.Target, stopCh chan struct{}) {
 		return
 	}
 
-	// Default interval 1s
-	if t.ProbeInterval <= 0 {
-		t.ProbeInterval = 1.0
-	}
-	if t.Timeout <= 0 {
-		t.Timeout = 5.0
-	}
-	cfg.Timeout = time.Duration(t.Timeout*1000) * time.Millisecond
+	cfg.Timeout = durationFromSeconds(t.Timeout, 5.0)
 
-	probeTicker := s.Clock.NewTicker(time.Duration(t.ProbeInterval*1000) * time.Millisecond)
+	probeTicker := s.Clock.NewTicker(durationFromSeconds(t.ProbeInterval, 1.0))
+	defer probeTicker.Stop()
 	// No aggregation loop here anymore.
 
 	// Concurrency limiter: ensure no more than 5 probes overlap for this target
