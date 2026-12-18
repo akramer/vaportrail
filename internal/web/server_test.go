@@ -730,6 +730,65 @@ func TestEmptyListEndpointsReturnEmptyJSONArray(t *testing.T) {
 	}
 }
 
+func TestHandleGetResults_RawTimeouts(t *testing.T) {
+	s, database := setupTestServer(t)
+	defer database.Close()
+
+	target := &db.Target{
+		Name:              "Timeout Target",
+		Address:           "example.com",
+		ProbeType:         "http",
+		RetentionPolicies: `[{"window": 0, "retention": 604800}, {"window": 60, "retention": 15768000}]`,
+	}
+	id, err := database.AddTarget(target)
+	if err != nil {
+		t.Fatalf("Failed to add target: %v", err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	rawBatch := []db.RawResult{
+		{Time: now.Add(-2 * time.Minute), TargetID: id, Latency: -1.0},
+		{Time: now.Add(-1 * time.Minute), TargetID: id, Latency: 25000000.0},
+	}
+	if err := database.AddRawResults(rawBatch); err != nil {
+		t.Fatalf("Failed to add raw results: %v", err)
+	}
+
+	start := now.Add(-5 * time.Minute).Format(time.RFC3339)
+	end := now.Add(time.Minute).Format(time.RFC3339)
+	req := httptest.NewRequest("GET", "/api/results/"+strconv.FormatInt(id, 10)+"?start="+start+"&end="+end+"&raw=true", nil)
+	rr := httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("Expected status 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	var results []APIResult
+	if err := json.NewDecoder(rr.Body).Decode(&results); err != nil {
+		t.Fatalf("Failed to decode response: %v", err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("Expected 2 results, got %d", len(results))
+	}
+
+	timeoutRes := results[0]
+	if timeoutRes.ProbeCount != 0 || timeoutRes.TimeoutCount != 1 {
+		t.Fatalf("Expected ProbeCount=0 TimeoutCount=1 for timeout raw result, got ProbeCount=%d TimeoutCount=%d", timeoutRes.ProbeCount, timeoutRes.TimeoutCount)
+	}
+	if timeoutRes.MinNS != 0 || timeoutRes.MaxNS != 0 || timeoutRes.AvgNS != 0 || timeoutRes.P0 != 0 || timeoutRes.P50 != 0 || timeoutRes.P100 != 0 {
+		t.Fatalf("Expected 0 latency fields for timeout raw result, got %+v", timeoutRes)
+	}
+
+	okRes := results[1]
+	if okRes.ProbeCount != 1 || okRes.TimeoutCount != 0 {
+		t.Fatalf("Expected ProbeCount=1 TimeoutCount=0 for ok raw result, got ProbeCount=%d TimeoutCount=%d", okRes.ProbeCount, okRes.TimeoutCount)
+	}
+	if okRes.MinNS != 25000000 || okRes.MaxNS != 25000000 || okRes.AvgNS != 25000000 || okRes.P0 != 25000000 || okRes.P50 != 25000000 || okRes.P100 != 25000000 {
+		t.Fatalf("Expected populated latency fields for ok raw result, got %+v", okRes)
+	}
+}
+
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && s[0:len(substr)] == substr || len(s) > len(substr) && contains(s[1:], substr)
 }

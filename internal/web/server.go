@@ -475,16 +475,27 @@ func (s *Server) handleGetResults(w http.ResponseWriter, r *http.Request) {
 		// No longer erroring on > 1000, just returning what we got (capped at 1000 by query limit)
 
 		for _, rr := range rawResults {
-			apiRes := APIResult{
-				Time:       rr.Time,
-				TargetID:   rr.TargetID,
-				ProbeCount: 1,
-				MinNS:      int64(rr.Latency),
-				MaxNS:      int64(rr.Latency),
-				AvgNS:      int64(rr.Latency), // Set Avg to latency for simple display usually
-				P0:         rr.Latency,
-				P100:       rr.Latency,
-				P50:        rr.Latency, // Median is the value itself
+			var apiRes APIResult
+			if rr.Latency < 0 {
+				apiRes = APIResult{
+					Time:         rr.Time,
+					TargetID:     rr.TargetID,
+					ProbeCount:   0,
+					TimeoutCount: 1,
+				}
+			} else {
+				apiRes = APIResult{
+					Time:         rr.Time,
+					TargetID:     rr.TargetID,
+					ProbeCount:   1,
+					TimeoutCount: 0,
+					MinNS:        int64(rr.Latency),
+					MaxNS:        int64(rr.Latency),
+					AvgNS:        int64(rr.Latency), // Set Avg to latency for simple display usually
+					P0:           rr.Latency,
+					P100:         rr.Latency,
+					P50:          rr.Latency, // Median is the value itself
+				}
 			}
 			apiResults = append(apiResults, apiRes)
 		}

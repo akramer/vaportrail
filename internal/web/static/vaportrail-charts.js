@@ -606,19 +606,23 @@ const VaporTrail = (function () {
 
             // Add raw data scatter if available
             if (rawData && rawData.length > 0) {
-                const scatterData = rawData.map(d => ({ x: d.Time, y: d.MinNS / 1000000 }));
-                datasets.push({
-                    label: 'Raw Latency (ms)',
-                    data: scatterData,
-                    type: 'scatter',
-                    backgroundColor: '#00ffff',
-                    borderColor: '#00ffff',
-                    borderWidth: 2,
-                    pointRadius: 2,
-                    xAxisID: 'xRaw',
-                    grouped: false,
-                    order: 1
-                });
+                const scatterData = rawData
+                    .filter(d => d.ProbeCount > 0 && d.TimeoutCount === 0)
+                    .map(d => ({ x: d.Time, y: d.MinNS / 1000000 }));
+                if (scatterData.length > 0) {
+                    datasets.push({
+                        label: 'Raw Latency (ms)',
+                        data: scatterData,
+                        type: 'scatter',
+                        backgroundColor: '#00ffff',
+                        borderColor: '#00ffff',
+                        borderWidth: 2,
+                        pointRadius: 2,
+                        xAxisID: 'xRaw',
+                        grouped: false,
+                        order: 1
+                    });
+                }
             }
 
             plugins.push(createTimeoutBackgroundPlugin(data));
@@ -712,7 +716,7 @@ const VaporTrail = (function () {
         };
 
         // Add xRaw axis if raw data exists
-        if (!multiTarget && rawData && rawData.length > 0) {
+        if (!multiTarget && rawData && rawData.some(d => d.ProbeCount > 0 && d.TimeoutCount === 0)) {
             chartOptions.scales.xRaw = {
                 type: 'time',
                 display: false,
@@ -840,17 +844,21 @@ const VaporTrail = (function () {
             datasets.push({ label: 'Min (P0)', data: p0Data, borderColor: '#4B0082', backgroundColor: '#4B0082', fill: false, tension: 0.1, borderWidth: 1, yAxisID: 'y' });
 
             if (rawData && rawData.length > 0) {
-                const scatterData = rawData.map(d => ({ x: d.Time, y: d.MinNS / 1000000 }));
-                datasets.push({
-                    label: 'Raw Latency (ms)',
-                    data: scatterData,
-                    type: 'scatter',
-                    backgroundColor: 'black',
-                    borderColor: 'black',
-                    borderWidth: 2,
-                    pointRadius: 2,
-                    yAxisID: 'y'
-                });
+                const scatterData = rawData
+                    .filter(d => d.ProbeCount > 0 && d.TimeoutCount === 0)
+                    .map(d => ({ x: d.Time, y: d.MinNS / 1000000 }));
+                if (scatterData.length > 0) {
+                    datasets.push({
+                        label: 'Raw Latency (ms)',
+                        data: scatterData,
+                        type: 'scatter',
+                        backgroundColor: 'black',
+                        borderColor: 'black',
+                        borderWidth: 2,
+                        pointRadius: 2,
+                        yAxisID: 'y'
+                    });
+                }
             }
         }
 
