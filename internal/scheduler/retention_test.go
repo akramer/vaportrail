@@ -73,3 +73,72 @@ func TestRetentionManager(t *testing.T) {
 		t.Errorf("Expected T-10s agg to be kept, got %v", aggs[0].Time)
 	}
 }
+
+func TestRetentionManager_SQLiteNonUTCClock(t *testing.T) {
+	database, err := db.New(":memory:")
+	if err != nil {
+		t.Fatalf("Failed to create sqlite db: %v", err)
+	}
+	defer database.Close()
+
+	// Retention: 1 hour (3600s) for both raw and 60s aggregated data.
+	target := &db.Target{
+		Name:              "NonUTCRetentionTarget",
+		Address:           "example.com",
+		ProbeType:         "http",
+		RetentionPolicies: `[{"window": 0, "retention": 3600}, {"window": 60, "retention": 3600}]`,
+	}
+	id, err := database.AddTarget(target)
+	if err != nil {
+		t.Fatalf("AddTarget failed: %v", err)
+	}
+
+	utcPlus8 := time.FixedZone("UTC+8", 8*3600)
+	nowUTC := time.Date(2025, 6, 15, 10, 0, 0, 0, time.UTC)
+	nowPlus8 := nowUTC.In(utcPlus8) // 18:00:00+08:00 (cutoff is 17:00:00+08:00 = 09:00:00Z)
+
+	oldTime := nowUTC.Add(-2 * time.Hour)      // 08:00Z -> older than 1h, MUST be deleted
+	recentTime := nowUTC.Add(-30 * time.Minute) // 09:30Z -> within 1h, MUST be kept
+
+	if err := database.AddRawResults([]db.RawResult{
+		{Time: oldTime, TargetID: id, Latency: 100},
+		{Time: recentTime, TargetID: id, Latency: 200},
+	}); err != nil {
+		t.Fatalf("AddRawResults failed: %v", err)
+	}
+
+	if err := database.AddAggregatedResults([]*db.AggregatedResult{
+		{Time: oldTime, TargetID: id, WindowSeconds: 60, TDigestData: []byte{1}},
+		{Time: recentTime, TargetID: id, WindowSeconds: 60, TDigestData: []byte{2}},
+	}); err != nil {
+		t.Fatalf("AddAggregatedResults failed: %v", err)
+	}
+
+	rm := NewRetentionManager(database)
+	rm.clock = clockwork.NewFakeClockAt(nowPlus8)
+
+	rm.Start()
+	rm.Stop()
+
+	raws, err := database.GetRawResults(id, nowUTC.Add(-24*time.Hour), nowUTC.Add(24*time.Hour), 100)
+	if err != nil {
+		t.Fatalf("GetRawResults failed: %v", err)
+	}
+	if len(raws) != 1 {
+		t.Fatalf("Expected 1 recent raw row kept, got %d (%+v)", len(raws), raws)
+	}
+	if !raws[0].Time.Equal(recentTime) || raws[0].Latency != 200 {
+		t.Fatalf("Expected recent raw row (%v, latency=200), got %+v", recentTime, raws[0])
+	}
+
+	aggs, err := database.GetAggregatedResults(id, 60, nowUTC.Add(-24*time.Hour), nowUTC.Add(24*time.Hour))
+	if err != nil {
+		t.Fatalf("GetAggregatedResults failed: %v", err)
+	}
+	if len(aggs) != 1 {
+		t.Fatalf("Expected 1 recent aggregated row kept, got %d (%+v)", len(aggs), aggs)
+	}
+	if !aggs[0].Time.Equal(recentTime) {
+		t.Fatalf("Expected recent aggregated row (%v), got %+v", recentTime, aggs[0])
+	}
+}

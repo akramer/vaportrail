@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -140,6 +141,105 @@ func TestHandleGetResults(t *testing.T) {
 
 	if rr.Code != http.StatusBadRequest {
 		t.Errorf("Expected status 400 for invalid start time, got %v", rr.Code)
+	}
+}
+
+func TestHandleGetResults_NonUTCOffsets(t *testing.T) {
+	s, database := setupTestServer(t)
+	defer database.Close()
+
+	target := &db.Target{
+		Name:              "TZ Target",
+		Address:           "example.com",
+		ProbeType:         "http",
+		RetentionPolicies: `[{"window": 0, "retention": 604800}, {"window": 60, "retention": 15768000}]`,
+	}
+	id, err := database.AddTarget(target)
+	if err != nil {
+		t.Fatalf("Failed to add target: %v", err)
+	}
+
+	baseUTC := time.Date(2025, 6, 15, 10, 0, 0, 0, time.UTC)
+	tBefore := baseUTC.Add(-2 * time.Hour)   // 08:00 UTC
+	tMatch := baseUTC.Add(-30 * time.Minute) // 09:30 UTC
+	tAfter := baseUTC.Add(30 * time.Minute)  // 10:30 UTC
+
+	td, _ := tdigest.New(tdigest.Compression(100))
+	td.Add(123)
+	tdBytes, _ := db.SerializeTDigest(td)
+
+	for _, ts := range []time.Time{tBefore, tMatch, tAfter} {
+		if err := database.AddAggregatedResult(&db.AggregatedResult{
+			Time:          ts,
+			TargetID:      id,
+			WindowSeconds: 60,
+			TDigestData:   tdBytes,
+		}); err != nil {
+			t.Fatalf("AddAggregatedResult failed: %v", err)
+		}
+		if err := database.AddRawResults([]db.RawResult{
+			{Time: ts, TargetID: id, Latency: 123},
+		}); err != nil {
+			t.Fatalf("AddRawResults failed: %v", err)
+		}
+	}
+
+	utcPlus8 := time.FixedZone("UTC+8", 8*3600)
+	utcMinus8 := time.FixedZone("UTC-8", -8*3600)
+	rangeStart := baseUTC.Add(-1 * time.Hour) // 09:00 UTC
+	rangeEnd := baseUTC                       // 10:00 UTC
+
+	cases := []struct {
+		name  string
+		start string
+		end   string
+		raw   bool
+	}{
+		{
+			name:  "aggregated with -08:00 offset",
+			start: rangeStart.In(utcMinus8).Format(time.RFC3339),
+			end:   rangeEnd.In(utcMinus8).Format(time.RFC3339),
+		},
+		{
+			name:  "aggregated with +08:00 offset",
+			start: rangeStart.In(utcPlus8).Format(time.RFC3339),
+			end:   rangeEnd.In(utcPlus8).Format(time.RFC3339),
+		},
+		{
+			name:  "raw with -08:00 and +08:00 offsets",
+			start: rangeStart.In(utcMinus8).Format(time.RFC3339),
+			end:   rangeEnd.In(utcPlus8).Format(time.RFC3339),
+			raw:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := url.Values{}
+			q.Set("start", tc.start)
+			q.Set("end", tc.end)
+			if tc.raw {
+				q.Set("raw", "true")
+			}
+			req := httptest.NewRequest("GET", "/api/results/"+strconv.FormatInt(id, 10)+"?"+q.Encode(), nil)
+			rr := httptest.NewRecorder()
+			s.router.ServeHTTP(rr, req)
+
+			if rr.Code != http.StatusOK {
+				t.Fatalf("Expected status 200, got %d: %s", rr.Code, rr.Body.String())
+			}
+
+			var results []APIResult
+			if err := json.NewDecoder(rr.Body).Decode(&results); err != nil {
+				t.Fatalf("Failed to decode response: %v", err)
+			}
+			if len(results) != 1 {
+				t.Fatalf("Expected 1 matching result, got %d (%+v)", len(results), results)
+			}
+			if !results[0].Time.Equal(tMatch) {
+				t.Fatalf("Expected result time %v, got %v", tMatch, results[0].Time)
+			}
+		})
 	}
 }
 

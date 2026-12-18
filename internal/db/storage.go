@@ -265,7 +265,7 @@ func (d *DB) UpdateTarget(t *Target) error {
 func (d *DB) AddResult(r *Result) error {
 	_, err := d.Exec(`INSERT INTO results (time, target_id, timeout_count, tdigest_data) 
 		VALUES (?, ?, ?, ?)`,
-		r.Time, r.TargetID, r.TimeoutCount, r.TDigestData)
+		r.Time.UTC(), r.TargetID, r.TimeoutCount, r.TDigestData)
 	return err
 }
 
@@ -319,7 +319,7 @@ func (d *DB) GetResults(targetID int64, limit int) ([]Result, error) {
 
 func (d *DB) GetResultsByTime(targetID int64, start, end time.Time) ([]Result, error) {
 	rows, err := d.Query(`SELECT time, target_id, timeout_count, tdigest_data 
-		FROM results WHERE target_id = ? AND time >= ? AND time <= ? ORDER BY time ASC`, targetID, start, end)
+		FROM results WHERE target_id = ? AND time >= ? AND time <= ? ORDER BY time ASC`, targetID, start.UTC(), end.UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +376,7 @@ func (d *DB) AddRawResults(results []RawResult) error {
 	defer stmt.Close()
 
 	for _, r := range results {
-		_, err = stmt.Exec(r.Time, r.TargetID, r.Latency)
+		_, err = stmt.Exec(r.Time.UTC(), r.TargetID, r.Latency)
 		if err != nil {
 			tx.Rollback()
 			return err
@@ -391,7 +391,7 @@ func (d *DB) AddAggregatedResult(r *AggregatedResult) error {
 		ON CONFLICT(time, target_id, window_seconds) DO UPDATE SET
 		tdigest_data=excluded.tdigest_data,
 		timeout_count=excluded.timeout_count`,
-		r.Time, r.TargetID, r.WindowSeconds, r.TDigestData, r.TimeoutCount)
+		r.Time.UTC(), r.TargetID, r.WindowSeconds, r.TDigestData, r.TimeoutCount)
 	return err
 }
 
@@ -416,7 +416,7 @@ func (d *DB) AddAggregatedResults(results []*AggregatedResult) error {
 	defer stmt.Close()
 
 	for _, r := range results {
-		_, err = stmt.Exec(r.Time, r.TargetID, r.WindowSeconds, r.TDigestData, r.TimeoutCount)
+		_, err = stmt.Exec(r.Time.UTC(), r.TargetID, r.WindowSeconds, r.TDigestData, r.TimeoutCount)
 		if err != nil {
 			tx.Rollback()
 			return err
@@ -440,7 +440,7 @@ func (d *DB) GetLastRollupTime(targetID int64, windowSeconds int) (time.Time, er
 func (d *DB) GetRawResults(targetID int64, start, end time.Time, limit int) ([]RawResult, error) {
 	query := `SELECT time, target_id, latency FROM raw_results
 		WHERE target_id = ? AND time >= ? AND time < ? ORDER BY time ASC`
-	args := []any{targetID, start, end}
+	args := []any{targetID, start.UTC(), end.UTC()}
 	if limit > 0 {
 		query = `SELECT time, target_id, latency FROM (
 			SELECT time, target_id, latency FROM raw_results
@@ -468,7 +468,7 @@ func (d *DB) GetRawResults(targetID int64, start, end time.Time, limit int) ([]R
 func (d *DB) GetAggregatedResults(targetID int64, windowSeconds int, start, end time.Time) ([]AggregatedResult, error) {
 	rows, err := d.Query(`SELECT time, target_id, window_seconds, tdigest_data, timeout_count 
 		FROM aggregated_results 
-		WHERE target_id = ? AND window_seconds = ? AND time >= ? AND time < ? ORDER BY time ASC`, targetID, windowSeconds, start, end)
+		WHERE target_id = ? AND window_seconds = ? AND time >= ? AND time < ? ORDER BY time ASC`, targetID, windowSeconds, start.UTC(), end.UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -485,12 +485,12 @@ func (d *DB) GetAggregatedResults(targetID int64, windowSeconds int, start, end 
 }
 
 func (d *DB) DeleteRawResultsBefore(targetID int64, cutoff time.Time) error {
-	_, err := d.Exec(`DELETE FROM raw_results WHERE target_id = ? AND time < ?`, targetID, cutoff)
+	_, err := d.Exec(`DELETE FROM raw_results WHERE target_id = ? AND time < ?`, targetID, cutoff.UTC())
 	return err
 }
 
 func (d *DB) DeleteAggregatedResultsBefore(targetID int64, windowSeconds int, cutoff time.Time) error {
-	_, err := d.Exec(`DELETE FROM aggregated_results WHERE target_id = ? AND window_seconds = ? AND time < ?`, targetID, windowSeconds, cutoff)
+	_, err := d.Exec(`DELETE FROM aggregated_results WHERE target_id = ? AND window_seconds = ? AND time < ?`, targetID, windowSeconds, cutoff.UTC())
 	return err
 }
 
@@ -522,7 +522,7 @@ func parseDBTime(s string) (time.Time, error) {
 	}
 	for _, f := range formats {
 		if t, err := time.Parse(f, s); err == nil {
-			return t, nil
+			return t.UTC(), nil
 		}
 	}
 	return time.Time{}, fmt.Errorf("failed to parse DB time: %s", s)

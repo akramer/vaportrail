@@ -957,3 +957,126 @@ func TestDeleteOrphanedRowIDChunkOnceProtectsLiveTargetRows(t *testing.T) {
 		t.Fatalf("Expected live rows to remain intact, got raw=%d agg=%d", liveRawCount, liveAggCount)
 	}
 }
+
+func TestUTCTimestampNormalizationAcrossTimezones(t *testing.T) {
+	d, err := New(":memory:")
+	if err != nil {
+		t.Fatalf("Failed to create db: %v", err)
+	}
+	defer d.Close()
+
+	targetID, err := d.AddTarget(&Target{Name: "tz-test", Address: "tz.example", ProbeType: "http"})
+	if err != nil {
+		t.Fatalf("AddTarget failed: %v", err)
+	}
+
+	utcPlus8 := time.FixedZone("UTC+8", 8*3600)
+	utcMinus8 := time.FixedZone("UTC-8", -8*3600)
+
+	// Base instant: 2025-06-15 10:00:00 UTC.
+	// In UTC+8 this is 18:00:00+08:00; in UTC-8 this is 02:00:00-08:00.
+	baseUTC := time.Date(2025, 6, 15, 10, 0, 0, 0, time.UTC)
+	tOld := baseUTC.Add(-2 * time.Hour)    // 08:00 UTC
+	tMid := baseUTC.Add(-30 * time.Minute) // 09:30 UTC
+	tNew := baseUTC.Add(30 * time.Minute)  // 10:30 UTC
+
+	// Store rows in UTC (and also test one stored with a non-UTC zone to confirm insert normalization).
+	if err := d.AddRawResults([]RawResult{
+		{Time: tOld, TargetID: targetID, Latency: 10},
+		{Time: tMid.In(utcMinus8), TargetID: targetID, Latency: 20},
+		{Time: tNew, TargetID: targetID, Latency: 30},
+	}); err != nil {
+		t.Fatalf("AddRawResults failed: %v", err)
+	}
+
+	if err := d.AddAggregatedResults([]*AggregatedResult{
+		{Time: tOld, TargetID: targetID, WindowSeconds: 60, TDigestData: []byte{1}},
+		{Time: tMid.In(utcPlus8), TargetID: targetID, WindowSeconds: 60, TDigestData: []byte{2}},
+		{Time: tNew, TargetID: targetID, WindowSeconds: 60, TDigestData: []byte{3}},
+	}); err != nil {
+		t.Fatalf("AddAggregatedResults failed: %v", err)
+	}
+
+	// Query range [09:00 UTC, 10:00 UTC) expressed in UTC+8 and UTC-8.
+	// Without UTC normalization, lexical string comparison fails badly across offsets.
+	rangeStartUTC := baseUTC.Add(-1 * time.Hour) // 09:00 UTC
+	rangeEndUTC := baseUTC                       // 10:00 UTC
+
+	for _, tc := range []struct {
+		name  string
+		start time.Time
+		end   time.Time
+	}{
+		{"UTC+8 bounds", rangeStartUTC.In(utcPlus8), rangeEndUTC.In(utcPlus8)},
+		{"UTC-8 bounds", rangeStartUTC.In(utcMinus8), rangeEndUTC.In(utcMinus8)},
+		{"mixed bounds", rangeStartUTC.In(utcMinus8), rangeEndUTC.In(utcPlus8)},
+	} {
+		raws, err := d.GetRawResults(targetID, tc.start, tc.end, 100)
+		if err != nil {
+			t.Fatalf("GetRawResults (%s) failed: %v", tc.name, err)
+		}
+		if len(raws) != 1 || !raws[0].Time.Equal(tMid) {
+			t.Fatalf("GetRawResults (%s): expected only tMid (%v), got %+v", tc.name, tMid, raws)
+		}
+
+		aggs, err := d.GetAggregatedResults(targetID, 60, tc.start, tc.end)
+		if err != nil {
+			t.Fatalf("GetAggregatedResults (%s) failed: %v", tc.name, err)
+		}
+		if len(aggs) != 1 || !aggs[0].Time.Equal(tMid) {
+			t.Fatalf("GetAggregatedResults (%s): expected only tMid (%v), got %+v", tc.name, tMid, aggs)
+		}
+	}
+
+	// Delete before 09:00 UTC using a UTC+8 cutoff (17:00:00+08:00).
+	// Without UTC normalization, 09:30Z and 10:30Z would lexically compare < "17:00:00+08:00" and be deleted!
+	cutoffPlus8 := baseUTC.Add(-1 * time.Hour).In(utcPlus8)
+	if err := d.DeleteRawResultsBefore(targetID, cutoffPlus8); err != nil {
+		t.Fatalf("DeleteRawResultsBefore (UTC+8) failed: %v", err)
+	}
+	if err := d.DeleteAggregatedResultsBefore(targetID, 60, cutoffPlus8); err != nil {
+		t.Fatalf("DeleteAggregatedResultsBefore (UTC+8) failed: %v", err)
+	}
+
+	rawsAfterPlus8, err := d.GetRawResults(targetID, baseUTC.Add(-24*time.Hour), baseUTC.Add(24*time.Hour), 100)
+	if err != nil {
+		t.Fatalf("GetRawResults after UTC+8 delete failed: %v", err)
+	}
+	if len(rawsAfterPlus8) != 2 || !rawsAfterPlus8[0].Time.Equal(tMid) || !rawsAfterPlus8[1].Time.Equal(tNew) {
+		t.Fatalf("Expected tMid and tNew raw rows to remain after UTC+8 cutoff, got %+v", rawsAfterPlus8)
+	}
+
+	aggsAfterPlus8, err := d.GetAggregatedResults(targetID, 60, baseUTC.Add(-24*time.Hour), baseUTC.Add(24*time.Hour))
+	if err != nil {
+		t.Fatalf("GetAggregatedResults after UTC+8 delete failed: %v", err)
+	}
+	if len(aggsAfterPlus8) != 2 || !aggsAfterPlus8[0].Time.Equal(tMid) || !aggsAfterPlus8[1].Time.Equal(tNew) {
+		t.Fatalf("Expected tMid and tNew agg rows to remain after UTC+8 cutoff, got %+v", aggsAfterPlus8)
+	}
+
+	// Delete before 10:00 UTC using a UTC-8 cutoff (02:00:00-08:00).
+	// Without UTC normalization, 09:30Z would lexically compare > "02:00:00-08:00" and fail to be deleted!
+	cutoffMinus8 := baseUTC.In(utcMinus8)
+	if err := d.DeleteRawResultsBefore(targetID, cutoffMinus8); err != nil {
+		t.Fatalf("DeleteRawResultsBefore (UTC-8) failed: %v", err)
+	}
+	if err := d.DeleteAggregatedResultsBefore(targetID, 60, cutoffMinus8); err != nil {
+		t.Fatalf("DeleteAggregatedResultsBefore (UTC-8) failed: %v", err)
+	}
+
+	rawsAfterMinus8, err := d.GetRawResults(targetID, baseUTC.Add(-24*time.Hour), baseUTC.Add(24*time.Hour), 100)
+	if err != nil {
+		t.Fatalf("GetRawResults after UTC-8 delete failed: %v", err)
+	}
+	if len(rawsAfterMinus8) != 1 || !rawsAfterMinus8[0].Time.Equal(tNew) {
+		t.Fatalf("Expected only tNew raw row to remain after UTC-8 cutoff, got %+v", rawsAfterMinus8)
+	}
+
+	aggsAfterMinus8, err := d.GetAggregatedResults(targetID, 60, baseUTC.Add(-24*time.Hour), baseUTC.Add(24*time.Hour))
+	if err != nil {
+		t.Fatalf("GetAggregatedResults after UTC-8 delete failed: %v", err)
+	}
+	if len(aggsAfterMinus8) != 1 || !aggsAfterMinus8[0].Time.Equal(tNew) {
+		t.Fatalf("Expected only tNew agg row to remain after UTC-8 cutoff, got %+v", aggsAfterMinus8)
+	}
+}

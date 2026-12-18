@@ -68,7 +68,7 @@ func (rm *RetentionManager) enforceRetention() {
 		}
 
 		for _, p := range policies {
-			cutoff := rm.clock.Now().Add(-time.Duration(p.Retention) * time.Second)
+			cutoff := rm.clock.Now().UTC().Add(-time.Duration(p.Retention) * time.Second)
 
 			if p.Window == 0 {
 				// Raw data retention

@@ -406,11 +406,13 @@ func (s *Server) handleGetResults(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Invalid start time", http.StatusBadRequest)
 			return
 		}
+		start = start.UTC()
 		end, err = time.Parse(time.RFC3339, endStr)
 		if err != nil {
 			http.Error(w, "Invalid end time", http.StatusBadRequest)
 			return
 		}
+		end = end.UTC()
 	} else {
 		// Default view (last hour)
 		end = time.Now().UTC()

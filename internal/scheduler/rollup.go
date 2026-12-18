@@ -183,8 +183,8 @@ func (rm *RollupManager) processTargetWindow(t db.Target, windowSeconds int, sou
 	// Let's assume if lastTime is zero, we look for the earliest raw data.
 	// But `GetLastRollupTime` returns time.Time{}.
 
-	start := lastTime
-	if start.IsZero() {
+	start := lastTime.UTC()
+	if lastTime.IsZero() {
 		// Optimization: Find earliest raw data time.
 		earliest, err := rm.db.GetEarliestRawResultTime(t.ID)
 		if err != nil {
@@ -196,7 +196,7 @@ func (rm *RollupManager) processTargetWindow(t db.Target, windowSeconds int, sou
 			return
 		}
 		// Truncate to window alignment
-		start = earliest.Truncate(time.Duration(windowSeconds) * time.Second)
+		start = earliest.UTC().Truncate(time.Duration(windowSeconds) * time.Second)
 	}
 
 	// Align next window
@@ -213,7 +213,7 @@ func (rm *RollupManager) processTargetWindow(t db.Target, windowSeconds int, sou
 	// Safety: don't process future
 	// Cutoff logic: Now - (MaxTimeout + CommitBuffer + 1s)
 	// MaxTimeout is in t.Timeout (seconds). Buffer is 2s (from Scheduler).
-	cutoff := rm.clock.Now().Add(-time.Duration(t.Timeout+3) * time.Second)
+	cutoff := rm.clock.Now().UTC().Add(-time.Duration(t.Timeout+3) * time.Second)
 
 	// Collect all aggregated results to commit in a single transaction
 	var results []*db.AggregatedResult
