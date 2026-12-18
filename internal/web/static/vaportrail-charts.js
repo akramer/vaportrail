@@ -6,6 +6,22 @@ const VaporTrail = (function () {
     'use strict';
 
     // ============================================
+    // HTML UTILITIES
+    // ============================================
+
+    /**
+     * Escape HTML special characters to prevent XSS
+     */
+    function escapeHTML(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    // ============================================
     // TIME UTILITIES
     // ============================================
 
@@ -440,7 +456,7 @@ const VaporTrail = (function () {
                     const tid = dsData.targetId;
                     const tname = targetsMap[tid] || `Target ${tid}`;
 
-                    content += `<div style="font-weight:bold; margin-top:5px;">${tname}</div>`;
+                    content += `<div style="font-weight:bold; margin-top:5px;">${escapeHTML(tname)}</div>`;
                     content += `<div>  Max: ${(d.P100 / 1e6).toFixed(2)} ms</div>`;
                     content += `<div>  Median: ${(d.P50 / 1e6).toFixed(2)} ms</div>`;
                     content += `<div>  Min: ${(d.P0 / 1e6).toFixed(2)} ms</div>`;
@@ -948,6 +964,7 @@ const VaporTrail = (function () {
     // ============================================
 
     return {
+        escapeHTML,
         toLocalISO,
         TIME_DISPLAY_FORMATS,
         calculateSuggestedYMax,

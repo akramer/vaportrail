@@ -235,7 +235,7 @@
             targetCheckboxes += `
                 <label>
                     <input type="checkbox" value="${t.ID}" ${checked}>
-                    ${t.Name} (${t.ProbeType})
+                    ${VaporTrail.escapeHTML(t.Name)} (${VaporTrail.escapeHTML(t.ProbeType)})
                 </label>
             `;
         }
@@ -247,7 +247,7 @@
             </h3>
             <div class="form-group">
                 <label>Graph Title:</label>
-                <input type="text" class="graph-title" value="${title}" placeholder="Graph Title" required>
+                <input type="text" class="graph-title" placeholder="Graph Title" required>
             </div>
             <div class="form-group">
                 <label>Targets:</label>
@@ -256,6 +256,7 @@
                 </div>
             </div>
         `;
+        div.querySelector('.graph-title').value = title;
 
         container.appendChild(div);
     }

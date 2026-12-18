@@ -263,7 +263,7 @@
             const div = document.createElement('div');
             div.className = 'graph-card';
             div.innerHTML = `
-                <h3>${graph.Title}</h3>
+                <h3>${VaporTrail.escapeHTML(graph.Title)}</h3>
                 <div class="graph-chart-container" style="position: relative;">
                     <div id="tooltip-${graph.ID}" class="tooltip-overlay" style="position: absolute; top: 10px; right: 10px; background: rgba(0, 0, 0, 0.8); color: #fff; padding: 10px; border-radius: 5px; pointer-events: none; font-family: monospace; font-size: 12px; z-index: 100; display: none; min-width: 150px;"></div>
                     <canvas id="chart-${graph.ID}"></canvas>
