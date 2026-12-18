@@ -831,6 +831,122 @@ func TestHandleGetResults_EmptyReturnsEmptyJSONArray(t *testing.T) {
 	}
 }
 
+func TestHandleUpdateDashboard(t *testing.T) {
+	s, database := setupTestServer(t)
+	defer database.Close()
+
+	t.Run("Returns 404 for non-existent dashboard", func(t *testing.T) {
+		req := httptest.NewRequest("PUT", "/api/dashboards/9999", strings.NewReader(`{"Name":"Missing","IsPublic":true}`))
+		rr := httptest.NewRecorder()
+		s.router.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusNotFound {
+			t.Fatalf("Expected status 404 for non-existent dashboard, got %d: %s", rr.Code, rr.Body.String())
+		}
+	})
+
+	t.Run("Updating public dashboard without PublicSlug preserves existing slug", func(t *testing.T) {
+		dash := &db.Dashboard{Name: "Public Original", IsPublic: true}
+		dashID, err := database.AddDashboard(dash)
+		if err != nil {
+			t.Fatalf("Failed to add dashboard: %v", err)
+		}
+		origSlug := dash.PublicSlug
+		if origSlug == "" {
+			t.Fatalf("Expected generated slug on AddDashboard")
+		}
+
+		// Update without sending PublicSlug
+		req := httptest.NewRequest("PUT", "/api/dashboards/"+strconv.FormatInt(dashID, 10),
+			strings.NewReader(`{"Name":"Public Renamed","IsPublic":true}`))
+		rr := httptest.NewRecorder()
+		s.router.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusOK {
+			t.Fatalf("Expected status 200, got %d: %s", rr.Code, rr.Body.String())
+		}
+		var updated db.Dashboard
+		if err := json.NewDecoder(rr.Body).Decode(&updated); err != nil {
+			t.Fatalf("Failed to decode response: %v", err)
+		}
+		if updated.PublicSlug != origSlug {
+			t.Fatalf("Expected PublicSlug %q to be preserved, got %q", origSlug, updated.PublicSlug)
+		}
+
+		// Also verify client-supplied PublicSlug is ignored and existing slug preserved
+		req2 := httptest.NewRequest("PUT", "/api/dashboards/"+strconv.FormatInt(dashID, 10),
+			strings.NewReader(`{"Name":"Public Renamed 2","IsPublic":false,"PublicSlug":"evil-slug"}`))
+		rr2 := httptest.NewRecorder()
+		s.router.ServeHTTP(rr2, req2)
+		if rr2.Code != http.StatusOK {
+			t.Fatalf("Expected status 200, got %d: %s", rr2.Code, rr2.Body.String())
+		}
+		var updated2 db.Dashboard
+		if err := json.NewDecoder(rr2.Body).Decode(&updated2); err != nil {
+			t.Fatalf("Failed to decode response: %v", err)
+		}
+		if updated2.PublicSlug != origSlug {
+			t.Fatalf("Expected PublicSlug %q to be preserved when disabling public access, got %q", origSlug, updated2.PublicSlug)
+		}
+	})
+
+	t.Run("Enabling public access generates slug and failed update does not mutate DB", func(t *testing.T) {
+		// Create two private dashboards (neither has a slug)
+		_, err := database.AddDashboard(&db.Dashboard{Name: "Taken Name", IsPublic: false})
+		if err != nil {
+			t.Fatalf("Failed to add first dashboard: %v", err)
+		}
+		dash2ID, err := database.AddDashboard(&db.Dashboard{Name: "Private Two", IsPublic: false})
+		if err != nil {
+			t.Fatalf("Failed to add second dashboard: %v", err)
+		}
+
+		// Attempt update with duplicate name AND IsPublic: true — must fail without mutating slug in DB
+		failReq := httptest.NewRequest("PUT", "/api/dashboards/"+strconv.FormatInt(dash2ID, 10),
+			strings.NewReader(`{"Name":"Taken Name","IsPublic":true}`))
+		failRR := httptest.NewRecorder()
+		s.router.ServeHTTP(failRR, failReq)
+		if failRR.Code == http.StatusOK {
+			t.Fatalf("Expected duplicate name update to fail, got 200")
+		}
+
+		afterFail, err := database.GetDashboard(dash2ID)
+		if err != nil {
+			t.Fatalf("Failed to fetch dashboard after failed update: %v", err)
+		}
+		if afterFail.PublicSlug != "" {
+			t.Fatalf("Expected DB PublicSlug to remain empty after failed update, got %q", afterFail.PublicSlug)
+		}
+		if afterFail.IsPublic {
+			t.Fatalf("Expected DB IsPublic to remain false after failed update")
+		}
+
+		// Now succeed with unique name + IsPublic: true
+		okReq := httptest.NewRequest("PUT", "/api/dashboards/"+strconv.FormatInt(dash2ID, 10),
+			strings.NewReader(`{"Name":"Public Two","IsPublic":true}`))
+		okRR := httptest.NewRecorder()
+		s.router.ServeHTTP(okRR, okReq)
+		if okRR.Code != http.StatusOK {
+			t.Fatalf("Expected status 200, got %d: %s", okRR.Code, okRR.Body.String())
+		}
+		var enabled db.Dashboard
+		if err := json.NewDecoder(okRR.Body).Decode(&enabled); err != nil {
+			t.Fatalf("Failed to decode response: %v", err)
+		}
+		if enabled.PublicSlug == "" {
+			t.Fatalf("Expected generated PublicSlug when enabling public access")
+		}
+
+		afterSuccess, err := database.GetDashboard(dash2ID)
+		if err != nil {
+			t.Fatalf("Failed to fetch dashboard after successful update: %v", err)
+		}
+		if afterSuccess.PublicSlug != enabled.PublicSlug || !afterSuccess.IsPublic {
+			t.Fatalf("Expected DB to reflect generated slug %q and IsPublic=true, got %+v", enabled.PublicSlug, afterSuccess)
+		}
+	})
+}
+
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && s[0:len(substr)] == substr || len(s) > len(substr) && contains(s[1:], substr)
 }

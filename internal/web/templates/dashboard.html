@@ -51,7 +51,7 @@
 
         <div class="form-group">
             <label for="timeout">Timeout (s):</label>
-            <input type="number" id="timeout" name="timeout" step="any" value="5.0">
+            <input type="number" id="timeout" name="timeout" step="any" min="0.001" value="5.0">
         </div>
 
         <details id="retention-config-section">
@@ -277,9 +277,6 @@
         updateTimeRange();
     }
 
-    // Initialize on load
-    window.addEventListener('load', initTimeInputs);
-
     function changeGraphMode(mode) {
         currentGraphMode = mode;
         // Reload all charts
@@ -435,12 +432,12 @@
             mode: currentGraphMode,
             onZoomComplete: function (start, end) {
                 setTimeInputs(start, end);
-                VaporTrail.updateURLTimeParams(start, end);
-                updateTimeRange({ start, end }); // Ensure graphs reload if needed, though they might update internally
+                updateTimeRange({ start, end });
             }
         });
     }
 
+    initTimeInputs();
     loadTargets();
 </script>
 {{template "footer" .}}

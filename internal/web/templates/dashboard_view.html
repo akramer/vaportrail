@@ -200,10 +200,18 @@
         const dashboardId = parseInt(select.value);
 
         if (!dashboardId) {
+            currentDashboardId = null;
+            for (const key in chartInstances) {
+                if (chartInstances[key]) {
+                    chartInstances[key].destroy();
+                }
+            }
+            chartInstances = {};
             document.getElementById('graphs-container').innerHTML = '';
             document.getElementById('time-controls').style.display = 'none';
             document.getElementById('edit-btn').style.display = 'none';
             document.getElementById('delete-btn').style.display = 'none';
+            document.getElementById('public-link-banner').style.display = 'none';
             return;
         }
 
@@ -292,10 +300,12 @@
         for (const targetId of targetIds) {
             const url = `/api/results/${targetId}?start=${range.start.toISOString()}&end=${range.end.toISOString()}`;
             const res = await fetch(url);
-            const data = await res.json();
-            if (data) {
-                allData.push({ targetId, data });
+            if (!res.ok) {
+                console.error(`Failed to load results for target ${targetId}:`, res.status);
+                continue;
             }
+            const data = (await res.json()) || [];
+            allData.push({ targetId, data });
         }
 
         const canvasId = `chart-${graph.ID}`;
@@ -322,8 +332,6 @@
             animate: enableAnimation,
             onZoomComplete: function (start, end) {
                 setInputs(start, end);
-                VaporTrail.updateURLTimeParams(start, end); // NOTE: updateAllGraphs handles full state push, but this helper is convenient if we just wanted time.
-                // However, updateAllGraphs handles ID preservation too.
                 updateAllGraphs(false, { start, end });
             }
         });

@@ -819,6 +819,16 @@ func (s *Server) handleUpdateDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	existing, err := s.db.GetDashboard(id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "Dashboard not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
 	var dash db.Dashboard
 	if err := json.NewDecoder(r.Body).Decode(&dash); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -831,14 +841,17 @@ func (s *Server) handleUpdateDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// If enabling public access and no slug exists, generate one
-	if dash.IsPublic && dash.PublicSlug == "" {
-		slug, err := s.db.RegenerateDashboardSlug(id)
+	// Preserve existing slug rather than trusting client input;
+	// only generate a new slug in memory when enabling public access on a dashboard without one.
+	if dash.IsPublic && existing.PublicSlug == "" {
+		slug, err := db.GenerateSlug(16)
 		if err != nil {
 			http.Error(w, "Failed to generate public URL: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		dash.PublicSlug = slug
+	} else {
+		dash.PublicSlug = existing.PublicSlug
 	}
 
 	if err := s.db.UpdateDashboard(&dash); err != nil {
@@ -846,6 +859,7 @@ func (s *Server) handleUpdateDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(dash)
 }

@@ -34,7 +34,6 @@
     <button onclick="saveDashboard()" class="btn-primary">Save Dashboard</button>
     <button onclick="window.location.href='/dashboards/view'" class="btn-secondary">Cancel</button>
 </div>
-</div>
 
 <style>
     .dashboard-form {
@@ -316,6 +315,9 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ Name: name, IsPublic: isPublic, PublicSlug: currentPublicSlug })
                 });
+                if (!res.ok) {
+                    throw new Error(await res.text() || `Failed to update dashboard (${res.status})`);
+                }
                 const updated = await res.json();
                 currentPublicSlug = updated.PublicSlug || '';
                 updatePublicUrlDisplay();
@@ -327,6 +329,9 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ Name: name, IsPublic: isPublic })
                 });
+                if (!res.ok) {
+                    throw new Error(await res.text() || `Failed to create dashboard (${res.status})`);
+                }
                 const dashboard = await res.json();
                 dashboardId = dashboard.ID;
                 currentPublicSlug = dashboard.PublicSlug || '';
@@ -335,19 +340,29 @@
 
             // Delete existing graphs if editing (simpler than tracking changes)
             if (editingDashboardId) {
-                const existingGraphs = await (await fetch(`/api/dashboards/${dashboardId}/graphs`)).json() || [];
+                const graphsRes = await fetch(`/api/dashboards/${dashboardId}/graphs`);
+                if (!graphsRes.ok) {
+                    throw new Error(await graphsRes.text() || `Failed to load existing graphs (${graphsRes.status})`);
+                }
+                const existingGraphs = await graphsRes.json() || [];
                 for (const g of existingGraphs) {
-                    await fetch(`/api/dashboards/${dashboardId}/graphs/${g.ID}`, { method: 'DELETE' });
+                    const delRes = await fetch(`/api/dashboards/${dashboardId}/graphs/${g.ID}`, { method: 'DELETE' });
+                    if (!delRes.ok) {
+                        throw new Error(await delRes.text() || `Failed to delete existing graph (${delRes.status})`);
+                    }
                 }
             }
 
             // Create all graphs
             for (const g of graphs) {
-                await fetch(`/api/dashboards/${dashboardId}/graphs`, {
+                const graphRes = await fetch(`/api/dashboards/${dashboardId}/graphs`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(g)
                 });
+                if (!graphRes.ok) {
+                    throw new Error(await graphRes.text() || `Failed to create graph (${graphRes.status})`);
+                }
             }
 
             alert('Dashboard saved successfully!');
@@ -398,10 +413,13 @@
             const res = await fetch(`/api/dashboards/${editingDashboardId}/regenerate-slug`, {
                 method: 'POST'
             });
+            if (!res.ok) {
+                throw new Error(await res.text() || `Failed to regenerate URL (${res.status})`);
+            }
             const data = await res.json();
-            currentPublicSlug = data.slug;
+            currentPublicSlug = data.slug || '';
             updatePublicUrlDisplay();
-            if (!currentPublicSlug) {
+            if (currentPublicSlug) {
                 alert('New URL generated!');
             }
         } catch (err) {

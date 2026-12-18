@@ -205,10 +205,12 @@
                 for (const targetId of targetIds) {
                     const url = `/public/${publicSlug}/results/${targetId}?start=${range.start.toISOString()}&end=${range.end.toISOString()}`;
                     const res = await fetch(url);
-                    const data = await res.json();
-                    if (data) {
-                        allData.push({ targetId, data });
+                    if (!res.ok) {
+                        console.error(`Failed to load public results for target ${targetId}:`, res.status);
+                        continue;
                     }
+                    const data = (await res.json()) || [];
+                    allData.push({ targetId, data });
                 }
 
                 const canvasId = `chart-${graph.ID}`;
