@@ -308,8 +308,11 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	t.ID = id
 
-	var newPolicies []scheduler.RetentionPolicy
-	if t.RetentionPolicies != "" {
+	var removedWindows []int
+	if t.RetentionPolicies == "" {
+		t.RetentionPolicies = existingTarget.RetentionPolicies
+	} else {
+		var newPolicies []scheduler.RetentionPolicy
 		if err := json.Unmarshal([]byte(t.RetentionPolicies), &newPolicies); err != nil {
 			http.Error(w, "Invalid retention policies JSON", http.StatusBadRequest)
 			return
@@ -322,6 +325,18 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 		// Re-serialize sorted policies
 		sortedJSON, _ := json.Marshal(newPolicies)
 		t.RetentionPolicies = string(sortedJSON)
+
+		// Detect removed retention policies to delete their data atomically with the target update
+		oldPolicies, _ := scheduler.GetRetentionPolicies(*existingTarget)
+		newWindowSet := make(map[int]bool, len(newPolicies))
+		for _, p := range newPolicies {
+			newWindowSet[p.Window] = true
+		}
+		for _, oldP := range oldPolicies {
+			if oldP.Window > 0 && !newWindowSet[oldP.Window] {
+				removedWindows = append(removedWindows, oldP.Window)
+			}
+		}
 	}
 
 	if t.Name == "" || t.Address == "" || t.ProbeType == "" {
@@ -338,25 +353,7 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Detect removed retention policies and delete their data
-	oldPolicies, _ := scheduler.GetRetentionPolicies(*existingTarget)
-	newWindowSet := make(map[int]bool)
-	for _, p := range newPolicies {
-		newWindowSet[p.Window] = true
-	}
-	for _, oldP := range oldPolicies {
-		if !newWindowSet[oldP.Window] {
-			// This window was removed, delete its aggregated data
-			if oldP.Window == 0 {
-				// Raw data - we could delete it, but typically raw is retained if any policy exists
-				// For now, we skip raw data deletion on policy removal
-				continue
-			}
-			s.db.DeleteAggregatedResultsByWindow(id, oldP.Window)
-		}
-	}
-
-	if err := s.db.UpdateTarget(&t); err != nil {
+	if err := s.db.UpdateTargetAndDeleteWindows(&t, removedWindows); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

@@ -1080,3 +1080,97 @@ func TestUTCTimestampNormalizationAcrossTimezones(t *testing.T) {
 		t.Fatalf("Expected only tNew agg row to remain after UTC-8 cutoff, got %+v", aggsAfterMinus8)
 	}
 }
+
+func TestUpdateTargetAndDeleteWindows(t *testing.T) {
+	d, err := New(":memory:")
+	if err != nil {
+		t.Fatalf("Failed to create db: %v", err)
+	}
+	defer d.Close()
+
+	initialPolicies := `[{"window":0,"retention":3600},{"window":60,"retention":86400},{"window":300,"retention":604800}]`
+	target := &Target{
+		Name:              "AtomicTarget",
+		Address:           "atomic.example",
+		ProbeType:         "http",
+		ProbeInterval:     1.0,
+		Timeout:           5.0,
+		RetentionPolicies: initialPolicies,
+	}
+	id, err := d.AddTarget(target)
+	if err != nil {
+		t.Fatalf("AddTarget failed: %v", err)
+	}
+	target.ID = id
+
+	now := time.Now().UTC().Truncate(time.Minute)
+	if err := d.AddRawResults([]RawResult{{Time: now, TargetID: id, Latency: 15}}); err != nil {
+		t.Fatalf("AddRawResults failed: %v", err)
+	}
+	if err := d.AddAggregatedResults([]*AggregatedResult{
+		{Time: now, TargetID: id, WindowSeconds: 60, TDigestData: []byte{1}},
+		{Time: now, TargetID: id, WindowSeconds: 300, TDigestData: []byte{2}},
+	}); err != nil {
+		t.Fatalf("AddAggregatedResults failed: %v", err)
+	}
+
+	// Simulate an update failure via trigger and verify atomic rollback preserves window 60 data.
+	if _, err := d.Exec(`CREATE TRIGGER fail_target_update BEFORE UPDATE ON targets BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;`); err != nil {
+		t.Fatalf("Create trigger failed: %v", err)
+	}
+	updatedPolicies := `[{"window":0,"retention":3600},{"window":300,"retention":604800}]`
+	updatedTarget := *target
+	updatedTarget.Name = "RenamedTarget"
+	updatedTarget.RetentionPolicies = updatedPolicies
+	if err := d.UpdateTargetAndDeleteWindows(&updatedTarget, []int{60}); err == nil {
+		t.Fatal("Expected UpdateTargetAndDeleteWindows to fail with trigger active")
+	}
+
+	aggs60AfterFail, err := d.GetAggregatedResults(id, 60, now.Add(-time.Hour), now.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("GetAggregatedResults(60) after failed update failed: %v", err)
+	}
+	if len(aggs60AfterFail) != 1 {
+		t.Fatalf("Expected window 60 data to remain after failed atomic update, got %d rows", len(aggs60AfterFail))
+	}
+
+	// Remove failure trigger and verify atomic update + selective window deletion succeeds.
+	if _, err := d.Exec(`DROP TRIGGER fail_target_update`); err != nil {
+		t.Fatalf("Drop trigger failed: %v", err)
+	}
+	if err := d.UpdateTargetAndDeleteWindows(&updatedTarget, []int{60}); err != nil {
+		t.Fatalf("UpdateTargetAndDeleteWindows failed: %v", err)
+	}
+
+	stored, err := d.GetTarget(id)
+	if err != nil {
+		t.Fatalf("GetTarget failed: %v", err)
+	}
+	if stored.Name != "RenamedTarget" || stored.RetentionPolicies != updatedPolicies {
+		t.Fatalf("Unexpected stored target: %+v", stored)
+	}
+
+	aggs60, err := d.GetAggregatedResults(id, 60, now.Add(-time.Hour), now.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("GetAggregatedResults(60) failed: %v", err)
+	}
+	if len(aggs60) != 0 {
+		t.Fatalf("Expected window 60 rows deleted, got %d", len(aggs60))
+	}
+
+	aggs300, err := d.GetAggregatedResults(id, 300, now.Add(-time.Hour), now.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("GetAggregatedResults(300) failed: %v", err)
+	}
+	if len(aggs300) != 1 {
+		t.Fatalf("Expected window 300 rows preserved, got %d", len(aggs300))
+	}
+
+	raws, err := d.GetRawResults(id, now.Add(-time.Hour), now.Add(time.Hour), 100)
+	if err != nil {
+		t.Fatalf("GetRawResults failed: %v", err)
+	}
+	if len(raws) != 1 {
+		t.Fatalf("Expected raw rows preserved, got %d", len(raws))
+	}
+}

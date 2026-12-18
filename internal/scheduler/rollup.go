@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"sort"
 	"sync"
 	"time"
@@ -15,9 +16,11 @@ import (
 )
 
 type RetentionPolicy struct {
-	Window    int `json:"window"`
-	Retention int `json:"retention"`
+	Window    int   `json:"window"`
+	Retention int64 `json:"retention"`
 }
+
+const maxRetentionSeconds = math.MaxInt64 / int64(time.Second)
 
 var defaultPolicies = []RetentionPolicy{
 	{Window: 0, Retention: 604800},         // Raw: 7 days
@@ -28,29 +31,39 @@ var defaultPolicies = []RetentionPolicy{
 }
 
 func ValidateRetentionPolicies(policies []RetentionPolicy) error {
+	if len(policies) == 0 {
+		return errors.New("at least one retention policy is required")
+	}
+
 	// Sort policies by window size
 	sortPolicies(policies)
 
+	hasAggregatedWindow := false
 	for i, p := range policies {
 		if p.Window < 0 {
 			return errors.New("retention window cannot be negative")
 		}
-		if i == 0 {
-			if p.Window == 0 {
-				continue // 0 (Raw) is valid base
-			}
-			// Smallest window must be >= 1s (implicit raw is 0, but here checking config)
-		} else {
-			// Check multiple
+		if p.Retention <= 0 {
+			return errors.New("retention duration must be positive")
+		}
+		if p.Retention > maxRetentionSeconds {
+			return fmt.Errorf("retention duration %d exceeds maximum supported duration", p.Retention)
+		}
+		if p.Window > 0 {
+			hasAggregatedWindow = true
+		}
+		if i > 0 {
 			prevWindow := policies[i-1].Window
-			if prevWindow == 0 {
-				// Raw fits into anything integer (seconds)
-			} else {
-				if p.Window%prevWindow != 0 {
-					return fmt.Errorf("window %d is not a multiple of smaller window %d", p.Window, prevWindow)
-				}
+			if p.Window == prevWindow {
+				return fmt.Errorf("duplicate retention window %d", p.Window)
+			}
+			if prevWindow > 0 && p.Window%prevWindow != 0 {
+				return fmt.Errorf("window %d is not a multiple of smaller window %d", p.Window, prevWindow)
 			}
 		}
+	}
+	if !hasAggregatedWindow {
+		return errors.New("at least one aggregated retention window (> 0) is required")
 	}
 	return nil
 }

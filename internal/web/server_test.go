@@ -1181,3 +1181,160 @@ func TestHandleDeleteTarget(t *testing.T) {
 		t.Fatalf("Expected 200 deleting non-existent target, got %d: %s", rr.Code, rr.Body.String())
 	}
 }
+
+func TestTargetRetentionPolicyValidationAndAtomicUpdate(t *testing.T) {
+	s, database := setupTestServer(t)
+	defer database.Close()
+
+	// 1. POST /api/targets rejects invalid retention policies
+	invalidPostBodies := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "empty array",
+			body: `{"Name":"Bad","Address":"example.com","ProbeType":"http","RetentionPolicies":"[]"}`,
+		},
+		{
+			name: "duplicate windows",
+			body: `{"Name":"Bad","Address":"example.com","ProbeType":"http","RetentionPolicies":"[{\"window\":60,\"retention\":3600},{\"window\":60,\"retention\":7200}]"}`,
+		},
+		{
+			name: "negative retention",
+			body: `{"Name":"Bad","Address":"example.com","ProbeType":"http","RetentionPolicies":"[{\"window\":60,\"retention\":-10}]"}`,
+		},
+		{
+			name: "raw only without aggregated window",
+			body: `{"Name":"Bad","Address":"example.com","ProbeType":"http","RetentionPolicies":"[{\"window\":0,\"retention\":3600}]"}`,
+		},
+		{
+			name: "overflowing retention",
+			body: `{"Name":"Bad","Address":"example.com","ProbeType":"http","RetentionPolicies":"[{\"window\":60,\"retention\":9223372037}]"}`,
+		},
+	}
+
+	for _, tc := range invalidPostBodies {
+		t.Run("POST rejects "+tc.name, func(t *testing.T) {
+			req := httptest.NewRequest("POST", "/api/targets", strings.NewReader(tc.body))
+			rr := httptest.NewRecorder()
+			s.router.ServeHTTP(rr, req)
+			if rr.Code != http.StatusBadRequest {
+				t.Errorf("POST %s: expected 400 Bad Request, got %d: %s", tc.name, rr.Code, rr.Body.String())
+			}
+		})
+	}
+
+	// 2. Create a valid target with 0s, 60s, and 300s policies
+	initialPolicies := `[{"window":0,"retention":3600},{"window":60,"retention":86400},{"window":300,"retention":604800}]`
+	createReqBody, _ := json.Marshal(db.Target{
+		Name:              "PolicyTarget",
+		Address:           "policy.example",
+		ProbeType:         "http",
+		ProbeInterval:     1.0,
+		Timeout:           5.0,
+		RetentionPolicies: initialPolicies,
+	})
+	req := httptest.NewRequest("POST", "/api/targets", strings.NewReader(string(createReqBody)))
+	rr := httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("Expected 201 creating valid target, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var created db.Target
+	if err := json.NewDecoder(rr.Body).Decode(&created); err != nil {
+		t.Fatalf("Decode created target failed: %v", err)
+	}
+
+	// Seed aggregated data for both 60s and 300s windows
+	now := time.Now().UTC().Truncate(time.Minute)
+	if err := database.AddAggregatedResults([]*db.AggregatedResult{
+		{Time: now, TargetID: created.ID, WindowSeconds: 60, TDigestData: []byte{1, 2}},
+		{Time: now, TargetID: created.ID, WindowSeconds: 300, TDigestData: []byte{3, 4}},
+	}); err != nil {
+		t.Fatalf("AddAggregatedResults failed: %v", err)
+	}
+
+	updateURL := "/api/targets/" + strconv.FormatInt(created.ID, 10)
+
+	// 3. PUT with omitted RetentionPolicies ("") preserves existing policies AND existing aggregated data
+	omitPoliciesBody, _ := json.Marshal(db.Target{
+		Name:          "PolicyTargetRenamed",
+		Address:       "policy.example",
+		ProbeType:     "http",
+		ProbeInterval: 2.0,
+		Timeout:       5.0,
+	})
+	req = httptest.NewRequest("PUT", updateURL, strings.NewReader(string(omitPoliciesBody)))
+	rr = httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("Expected 200 for PUT with omitted RetentionPolicies, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	stored, err := database.GetTarget(created.ID)
+	if err != nil {
+		t.Fatalf("GetTarget failed: %v", err)
+	}
+	if stored.Name != "PolicyTargetRenamed" {
+		t.Fatalf("Expected renamed target, got %q", stored.Name)
+	}
+	if stored.RetentionPolicies != initialPolicies {
+		t.Fatalf("Expected existing RetentionPolicies %s to be preserved, got %s", initialPolicies, stored.RetentionPolicies)
+	}
+
+	aggs60, _ := database.GetAggregatedResults(created.ID, 60, now.Add(-time.Hour), now.Add(time.Hour))
+	aggs300, _ := database.GetAggregatedResults(created.ID, 300, now.Add(-time.Hour), now.Add(time.Hour))
+	if len(aggs60) != 1 || len(aggs300) != 1 {
+		t.Fatalf("Expected aggregated data preserved when RetentionPolicies omitted, got w60=%d w300=%d", len(aggs60), len(aggs300))
+	}
+
+	// 4. PUT with invalid RetentionPolicies ("[]") returns 400 and preserves data
+	badUpdateBody, _ := json.Marshal(db.Target{
+		Name:              "PolicyTargetRenamed",
+		Address:           "policy.example",
+		ProbeType:         "http",
+		ProbeInterval:     2.0,
+		Timeout:           5.0,
+		RetentionPolicies: "[]",
+	})
+	req = httptest.NewRequest("PUT", updateURL, strings.NewReader(string(badUpdateBody)))
+	rr = httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("Expected 400 for PUT with empty RetentionPolicies array, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// 5. PUT removing window 60 deletes ONLY window 60's data while keeping window 300 and updating target
+	reducedPolicies := `[{"window":0,"retention":3600},{"window":300,"retention":604800}]`
+	removeWindowBody, _ := json.Marshal(db.Target{
+		Name:              "PolicyTargetReduced",
+		Address:           "policy.example",
+		ProbeType:         "http",
+		ProbeInterval:     2.0,
+		Timeout:           5.0,
+		RetentionPolicies: reducedPolicies,
+	})
+	req = httptest.NewRequest("PUT", updateURL, strings.NewReader(string(removeWindowBody)))
+	rr = httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("Expected 200 removing window 60, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	stored, err = database.GetTarget(created.ID)
+	if err != nil {
+		t.Fatalf("GetTarget after window removal failed: %v", err)
+	}
+	if stored.Name != "PolicyTargetReduced" || stored.RetentionPolicies != reducedPolicies {
+		t.Fatalf("Unexpected target after window removal: %+v", stored)
+	}
+
+	aggs60, _ = database.GetAggregatedResults(created.ID, 60, now.Add(-time.Hour), now.Add(time.Hour))
+	aggs300, _ = database.GetAggregatedResults(created.ID, 300, now.Add(-time.Hour), now.Add(time.Hour))
+	if len(aggs60) != 0 {
+		t.Fatalf("Expected window 60 data deleted, got %d rows", len(aggs60))
+	}
+	if len(aggs300) != 1 {
+		t.Fatalf("Expected window 300 data preserved, got %d rows", len(aggs300))
+	}
+}

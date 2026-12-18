@@ -263,6 +263,36 @@ func (d *DB) UpdateTarget(t *Target) error {
 	return err
 }
 
+func (d *DB) UpdateTargetAndDeleteWindows(t *Target, removedWindows []int) error {
+	if t.ProbeInterval <= 0 {
+		t.ProbeInterval = 1.0
+	}
+	if t.Timeout <= 0 {
+		t.Timeout = 5.0
+	}
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`UPDATE targets SET name=?, address=?, probe_type=?, probe_interval=?, timeout=?, retention_policies=? WHERE id=?`,
+		t.Name, t.Address, t.ProbeType, t.ProbeInterval, t.Timeout, t.RetentionPolicies, t.ID); err != nil {
+		return err
+	}
+
+	for _, windowSeconds := range removedWindows {
+		if windowSeconds <= 0 {
+			continue
+		}
+		if _, err := tx.Exec(`DELETE FROM aggregated_results WHERE target_id = ? AND window_seconds = ?`, t.ID, windowSeconds); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
+}
+
 func (d *DB) AddResult(r *Result) error {
 	_, err := d.Exec(`INSERT INTO results (time, target_id, timeout_count, tdigest_data) 
 		VALUES (?, ?, ?, ?)`,
@@ -630,14 +660,14 @@ func (d *DB) GetTDigestStats() ([]TDigestStat, error) {
 
 		// Parse retention policies to find retention for this window
 		type retentionPolicy struct {
-			Window    int `json:"window"`
-			Retention int `json:"retention"`
+			Window    int   `json:"window"`
+			Retention int64 `json:"retention"`
 		}
 		var policies []retentionPolicy
 		json.Unmarshal([]byte(retentionPoliciesJSON), &policies)
 		for _, p := range policies {
 			if p.Window == s.WindowSeconds {
-				s.RetentionSeconds = int64(p.Retention)
+				s.RetentionSeconds = p.Retention
 				break
 			}
 		}

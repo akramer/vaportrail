@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"math"
 	"testing"
 	"time"
 	"vaportrail/internal/db"
@@ -671,5 +672,122 @@ func TestScheduler_StartRollsUpBeforeRetentionPrunesOldRawData(t *testing.T) {
 	}
 	if td.Quantile(0.5) != 88.0 {
 		t.Fatalf("Expected median 88.0, got %v", td.Quantile(0.5))
+	}
+}
+
+func TestValidateRetentionPolicies(t *testing.T) {
+	maxValid := int64(math.MaxInt64) / int64(time.Second)
+
+	invalidCases := []struct {
+		name     string
+		policies []RetentionPolicy
+	}{
+		{
+			name:     "empty slice",
+			policies: []RetentionPolicy{},
+		},
+		{
+			name:     "nil slice",
+			policies: nil,
+		},
+		{
+			name: "negative window",
+			policies: []RetentionPolicy{
+				{Window: -10, Retention: 3600},
+				{Window: 60, Retention: 3600},
+			},
+		},
+		{
+			name: "duplicate raw window 0",
+			policies: []RetentionPolicy{
+				{Window: 0, Retention: 3600},
+				{Window: 0, Retention: 7200},
+				{Window: 60, Retention: 86400},
+			},
+		},
+		{
+			name: "duplicate aggregated window 60",
+			policies: []RetentionPolicy{
+				{Window: 60, Retention: 3600},
+				{Window: 60, Retention: 7200},
+			},
+		},
+		{
+			name: "zero retention",
+			policies: []RetentionPolicy{
+				{Window: 60, Retention: 0},
+			},
+		},
+		{
+			name: "negative retention",
+			policies: []RetentionPolicy{
+				{Window: 60, Retention: -60},
+			},
+		},
+		{
+			name: "overflowing retention",
+			policies: []RetentionPolicy{
+				{Window: 60, Retention: maxValid + 1},
+			},
+		},
+		{
+			name: "raw only without aggregated window",
+			policies: []RetentionPolicy{
+				{Window: 0, Retention: 3600},
+			},
+		},
+		{
+			name: "non-multiple windows",
+			policies: []RetentionPolicy{
+				{Window: 60, Retention: 3600},
+				{Window: 90, Retention: 7200},
+			},
+		},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run("reject "+tc.name, func(t *testing.T) {
+			if err := ValidateRetentionPolicies(tc.policies); err == nil {
+				t.Errorf("ValidateRetentionPolicies(%+v) succeeded, want error", tc.policies)
+			}
+		})
+	}
+
+	validCases := []struct {
+		name     string
+		policies []RetentionPolicy
+	}{
+		{
+			name:     "default policies",
+			policies: DefaultPolicies(),
+		},
+		{
+			name: "single aggregated window",
+			policies: []RetentionPolicy{
+				{Window: 60, Retention: 3600},
+			},
+		},
+		{
+			name: "unsorted valid policies",
+			policies: []RetentionPolicy{
+				{Window: 300, Retention: 86400},
+				{Window: 0, Retention: 3600},
+				{Window: 60, Retention: 7200},
+			},
+		},
+		{
+			name: "max supported retention boundary",
+			policies: []RetentionPolicy{
+				{Window: 60, Retention: maxValid},
+			},
+		},
+	}
+
+	for _, tc := range validCases {
+		t.Run("accept "+tc.name, func(t *testing.T) {
+			if err := ValidateRetentionPolicies(tc.policies); err != nil {
+				t.Errorf("ValidateRetentionPolicies(%+v) failed: %v", tc.policies, err)
+			}
+		})
 	}
 }
