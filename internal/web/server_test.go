@@ -626,6 +626,56 @@ func TestPublicDashboard(t *testing.T) {
 	})
 }
 
+func TestCreatePublicDashboardGeneratesSlug(t *testing.T) {
+	s, database := setupTestServer(t)
+	defer database.Close()
+
+	req := httptest.NewRequest("POST", "/api/dashboards", strings.NewReader(`{"Name":"Public Dash","IsPublic":true,"PublicSlug":"attacker-slug"}`))
+	rr := httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("Expected status 201, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	var created db.Dashboard
+	if err := json.NewDecoder(rr.Body).Decode(&created); err != nil {
+		t.Fatalf("Failed to decode response: %v", err)
+	}
+	if !created.IsPublic {
+		t.Fatalf("Expected created dashboard to be public")
+	}
+	if created.PublicSlug == "" {
+		t.Fatalf("Expected non-empty generated PublicSlug")
+	}
+	if created.PublicSlug == "attacker-slug" {
+		t.Fatalf("Expected server-generated PublicSlug, not client-supplied value")
+	}
+
+	// Verify the public dashboard route works with the generated slug
+	pubReq := httptest.NewRequest("GET", "/public/"+created.PublicSlug, nil)
+	pubRR := httptest.NewRecorder()
+	s.router.ServeHTTP(pubRR, pubReq)
+	if pubRR.Code != http.StatusOK {
+		t.Fatalf("Expected GET /public/%s to return 200, got %d: %s", created.PublicSlug, pubRR.Code, pubRR.Body.String())
+	}
+
+	// Verify private dashboard clears any client-supplied slug
+	privReq := httptest.NewRequest("POST", "/api/dashboards", strings.NewReader(`{"Name":"Private Dash","IsPublic":false,"PublicSlug":"should-be-cleared"}`))
+	privRR := httptest.NewRecorder()
+	s.router.ServeHTTP(privRR, privReq)
+	if privRR.Code != http.StatusCreated {
+		t.Fatalf("Expected status 201 for private dashboard, got %d", privRR.Code)
+	}
+	var priv db.Dashboard
+	if err := json.NewDecoder(privRR.Body).Decode(&priv); err != nil {
+		t.Fatalf("Failed to decode private dashboard response: %v", err)
+	}
+	if priv.PublicSlug != "" {
+		t.Fatalf("Expected empty PublicSlug for private dashboard, got %q", priv.PublicSlug)
+	}
+}
+
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && s[0:len(substr)] == substr || len(s) > len(substr) && contains(s[1:], substr)
 }

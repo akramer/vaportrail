@@ -779,6 +779,9 @@ func (s *Server) handleCreateDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Never trust client-supplied slug; let the server generate one if public.
+	dash.PublicSlug = ""
+
 	id, err := s.db.AddDashboard(&dash)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -786,6 +789,7 @@ func (s *Server) handleCreateDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dash.ID = id
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(dash)
 }

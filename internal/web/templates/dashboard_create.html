@@ -320,13 +320,16 @@
                 updatePublicUrlDisplay();
             } else {
                 // Create new dashboard
+                const isPublic = document.getElementById('is-public').checked;
                 const res = await fetch('/api/dashboards', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ Name: name })
+                    body: JSON.stringify({ Name: name, IsPublic: isPublic })
                 });
                 const dashboard = await res.json();
                 dashboardId = dashboard.ID;
+                currentPublicSlug = dashboard.PublicSlug || '';
+                updatePublicUrlDisplay();
             }
 
             // Delete existing graphs if editing (simpler than tracking changes)

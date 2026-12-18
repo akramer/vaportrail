@@ -869,6 +869,13 @@ func int64sToAnys(values []int64) []any {
 // Dashboard methods
 
 func (d *DB) AddDashboard(dash *Dashboard) (int64, error) {
+	if dash.IsPublic && dash.PublicSlug == "" {
+		slug, err := GenerateSlug(16)
+		if err != nil {
+			return 0, err
+		}
+		dash.PublicSlug = slug
+	}
 	res, err := d.Exec(`INSERT INTO dashboards (name, is_public, public_slug) VALUES (?, ?, ?)`,
 		dash.Name, dash.IsPublic, sql.NullString{String: dash.PublicSlug, Valid: dash.PublicSlug != ""})
 	if err != nil {
@@ -1029,8 +1036,8 @@ func (d *DB) SetGraphTargets(graphID int64, targetIDs []int64) error {
 	return tx.Commit()
 }
 
-// generateSlug creates a random URL-safe slug of the specified length
-func generateSlug(length int) (string, error) {
+// GenerateSlug creates a random URL-safe slug of the specified length
+func GenerateSlug(length int) (string, error) {
 	// Generate random bytes (we need more bytes because base64 encoding expands)
 	bytes := make([]byte, length)
 	if _, err := rand.Read(bytes); err != nil {
@@ -1058,7 +1065,7 @@ func (d *DB) GetDashboardBySlug(slug string) (*Dashboard, error) {
 }
 
 func (d *DB) RegenerateDashboardSlug(id int64) (string, error) {
-	slug, err := generateSlug(16)
+	slug, err := GenerateSlug(16)
 	if err != nil {
 		return "", err
 	}
