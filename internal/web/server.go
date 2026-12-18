@@ -267,13 +267,20 @@ func (s *Server) handleDeleteTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.db.DeleteTarget(id); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	var existingTarget *db.Target
+	if s.scheduler != nil {
+		if t, err := s.db.GetTarget(id); err == nil {
+			existingTarget = t
+		}
+		s.scheduler.RemoveTarget(id)
 	}
 
-	if s.scheduler != nil {
-		s.scheduler.RemoveTarget(id)
+	if err := s.db.DeleteTarget(id); err != nil {
+		if s.scheduler != nil && existingTarget != nil {
+			s.scheduler.AddTarget(*existingTarget)
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 
 	w.WriteHeader(http.StatusOK)

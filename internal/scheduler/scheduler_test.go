@@ -306,3 +306,62 @@ func TestScheduler_RunProbeLoop_SubMillisecondDoesNotPanic(t *testing.T) {
 		t.Fatalf("Expected clamped timeout of 1ms, got %v", gotTimeout)
 	}
 }
+
+func TestScheduler_BatchWriterPreservesValidTargetsWhenOneTargetDeleted(t *testing.T) {
+	database, err := db.New(":memory:")
+	if err != nil {
+		t.Fatalf("Failed to create db: %v", err)
+	}
+	defer database.Close()
+
+	validTargetID, err := database.AddTarget(&db.Target{
+		Name:      "ValidTarget",
+		Address:   "valid.example",
+		ProbeType: "http",
+	})
+	if err != nil {
+		t.Fatalf("AddTarget valid failed: %v", err)
+	}
+	deletedTargetID, err := database.AddTarget(&db.Target{
+		Name:      "DeletedTarget",
+		Address:   "deleted.example",
+		ProbeType: "http",
+	})
+	if err != nil {
+		t.Fatalf("AddTarget deleted failed: %v", err)
+	}
+	if err := database.DeleteTarget(deletedTargetID); err != nil {
+		t.Fatalf("DeleteTarget failed: %v", err)
+	}
+
+	s := New(database)
+	s.batchWG.Add(1)
+	go s.runBatchWriter()
+
+	baseTime := time.Date(2025, 6, 15, 12, 0, 0, 0, time.UTC)
+	s.rawResultChan <- db.RawResult{Time: baseTime, TargetID: validTargetID, Latency: 10.5}
+	s.rawResultChan <- db.RawResult{Time: baseTime.Add(time.Second), TargetID: deletedTargetID, Latency: 99.9}
+	s.rawResultChan <- db.RawResult{Time: baseTime.Add(2 * time.Second), TargetID: validTargetID, Latency: 20.5}
+
+	close(s.batchStopChan)
+	s.batchWG.Wait()
+
+	validRows, err := database.GetRawResults(validTargetID, baseTime.Add(-time.Minute), baseTime.Add(time.Minute), 100)
+	if err != nil {
+		t.Fatalf("GetRawResults for valid target failed: %v", err)
+	}
+	if len(validRows) != 2 {
+		t.Fatalf("Expected 2 raw results persisted for valid target, got %d (%+v)", len(validRows), validRows)
+	}
+	if validRows[0].Latency != 10.5 || validRows[1].Latency != 20.5 {
+		t.Fatalf("Unexpected latencies for valid target: %+v", validRows)
+	}
+
+	deletedRows, err := database.GetRawResults(deletedTargetID, baseTime.Add(-time.Minute), baseTime.Add(time.Minute), 100)
+	if err != nil {
+		t.Fatalf("GetRawResults for deleted target failed: %v", err)
+	}
+	if len(deletedRows) != 0 {
+		t.Fatalf("Expected 0 raw results persisted for deleted target, got %d", len(deletedRows))
+	}
+}

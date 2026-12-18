@@ -114,9 +114,21 @@ func (s *Scheduler) runBatchWriter() {
 			return
 		}
 		if err := s.db.AddRawResults(buffer); err != nil {
-			log.Printf("Failed to flush raw results: %v", err)
-		} else {
-			// log.Printf("Flushed %d raw results", len(buffer))
+			log.Printf("Failed to flush raw results batch (%d rows): %v; retrying per target", len(buffer), err)
+			grouped := make(map[int64][]db.RawResult)
+			var targetOrder []int64
+			for _, res := range buffer {
+				if _, exists := grouped[res.TargetID]; !exists {
+					targetOrder = append(targetOrder, res.TargetID)
+				}
+				grouped[res.TargetID] = append(grouped[res.TargetID], res)
+			}
+			for _, targetID := range targetOrder {
+				group := grouped[targetID]
+				if groupErr := s.db.AddRawResults(group); groupErr != nil {
+					log.Printf("Failed to flush %d raw results for target %d: %v", len(group), targetID, groupErr)
+				}
+			}
 		}
 		buffer = buffer[:0] // Reset buffer (reuse existing slice)
 	}

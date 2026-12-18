@@ -13,6 +13,7 @@ import (
 
 	"vaportrail/internal/config"
 	"vaportrail/internal/db"
+	"vaportrail/internal/scheduler"
 
 	"github.com/caio/go-tdigest/v4"
 )
@@ -1128,5 +1129,55 @@ func TestTargetDurationValidation(t *testing.T) {
 		if _, err := validateDurationSeconds("probe interval", bad, 1.0); err == nil {
 			t.Errorf("Expected validateDurationSeconds to reject %v", bad)
 		}
+	}
+}
+
+func TestHandleDeleteTarget(t *testing.T) {
+	database, err := db.New(":memory:")
+	if err != nil {
+		t.Fatalf("Failed to create db: %v", err)
+	}
+	defer database.Close()
+	database.SetMaxOpenConns(1)
+
+	sched := scheduler.New(database)
+	if err := sched.Start(); err != nil {
+		t.Fatalf("Failed to start scheduler: %v", err)
+	}
+	defer sched.Stop()
+
+	s := New(&config.ServerConfig{HTTPPort: 8080}, database, sched)
+
+	target := &db.Target{
+		Name:          "ToDelete",
+		Address:       "example.com",
+		ProbeType:     "http",
+		ProbeInterval: 60,
+		Timeout:       5,
+	}
+	id, err := database.AddTarget(target)
+	if err != nil {
+		t.Fatalf("AddTarget failed: %v", err)
+	}
+	target.ID = id
+	sched.AddTarget(*target)
+
+	req := httptest.NewRequest("DELETE", "/api/targets/"+strconv.FormatInt(id, 10), nil)
+	rr := httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("Expected 200 deleting existing target, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	if _, err := database.GetTarget(id); err == nil {
+		t.Fatalf("Expected target %d to be deleted from database", id)
+	}
+
+	// Deleting a non-existent target should still return 200 OK.
+	req = httptest.NewRequest("DELETE", "/api/targets/999999", nil)
+	rr = httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("Expected 200 deleting non-existent target, got %d: %s", rr.Code, rr.Body.String())
 	}
 }
