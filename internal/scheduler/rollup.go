@@ -99,6 +99,7 @@ type RollupManager struct {
 	clock clockwork.Clock
 	stop  chan struct{}
 	wg    sync.WaitGroup
+	runMu sync.Mutex
 }
 
 func NewRollupManager(database db.Store) *RollupManager {
@@ -119,6 +120,11 @@ func (rm *RollupManager) Stop() {
 	rm.wg.Wait()
 }
 
+// RunOnce executes a single synchronous rollup pass across all targets.
+func (rm *RollupManager) RunOnce() {
+	rm.processRollups()
+}
+
 func (rm *RollupManager) run() {
 	defer rm.wg.Done()
 	ticker := rm.clock.NewTicker(10 * time.Second)
@@ -135,6 +141,9 @@ func (rm *RollupManager) run() {
 }
 
 func (rm *RollupManager) processRollups() {
+	rm.runMu.Lock()
+	defer rm.runMu.Unlock()
+
 	targets, err := rm.db.GetTargets()
 	if err != nil {
 		log.Printf("RollupManager: Failed to get targets: %v", err)
@@ -150,81 +159,108 @@ func (rm *RollupManager) processRollups() {
 		// Ensure sorted
 		sortPolicies(policies)
 
-		// Map windows to find source
-		// 0 -> Raw
+		// Capture one consistent timestamp and cutoff for the entire target pass so
+		// cascading higher windows cannot advance ahead of their source window.
+		now := rm.clock.Now().UTC()
+		cutoff := now.Add(-time.Duration((t.Timeout + 3) * float64(time.Second)))
+
+		// Map windows to find source: 0 -> Raw
 		lastWindow := 0
+		sourceCompletedEnd := cutoff
 
 		for _, p := range policies {
 			if p.Window == 0 {
 				lastWindow = 0
+				sourceCompletedEnd = cutoff
 				continue
 			}
 
+			effectiveCutoff := cutoff
+			if lastWindow > 0 && sourceCompletedEnd.Before(effectiveCutoff) {
+				effectiveCutoff = sourceCompletedEnd
+			}
+
 			// Process this window using lastWindow as source
-			rm.processTargetWindow(t, p.Window, lastWindow)
+			completedEnd, err := rm.processTargetWindow(t, p.Window, lastWindow, effectiveCutoff)
+			if err != nil {
+				log.Printf("RollupManager: Stopping cascading rollups for %s at window %ds due to error: %v", t.Name, p.Window, err)
+				break
+			}
+			if completedEnd.IsZero() {
+				// Nothing committed for this window yet; do not cascade higher windows on this pass.
+				break
+			}
 			lastWindow = p.Window
+			sourceCompletedEnd = completedEnd
 		}
 	}
 }
 
-func (rm *RollupManager) processTargetWindow(t db.Target, windowSeconds int, sourceWindow int) {
+func (rm *RollupManager) processTargetWindow(t db.Target, windowSeconds int, sourceWindow int, cutoff time.Time) (time.Time, error) {
+	windowDuration := time.Duration(windowSeconds) * time.Second
+
 	// 1. Get last rollup time
 	lastTime, err := rm.db.GetLastRollupTime(t.ID, windowSeconds)
 	if err != nil {
 		log.Printf("RollupManager: Failed to get last rollup time for %s (w=%d): %v", t.Name, windowSeconds, err)
-		return
+		return time.Time{}, err
 	}
 
-	// 2. Determine start time. If never rolled up, start from... when?
-	// If zero time, maybe lookup first raw data? Or just start "now" (bad)?
-	// Let's look up the first available raw data time IF lastTime is zero.
-	// Actually, if it's a new target, lastTime is zero.
-	// We can try to catch up from (now - retention) or from first raw data.
-	// Let's assume if lastTime is zero, we look for the earliest raw data.
-	// But `GetLastRollupTime` returns time.Time{}.
+	// 2. Determine start time and previously committed upper bound
+	var start time.Time
+	var nextWindowStart time.Time
+	var lastCommittedEnd time.Time
 
-	start := lastTime.UTC()
 	if lastTime.IsZero() {
-		// Optimization: Find earliest raw data time.
-		earliest, err := rm.db.GetEarliestRawResultTime(t.ID)
-		if err != nil {
-			log.Printf("RollupManager: Error getting earliest raw time: %v", err)
-			return
+		var earliest time.Time
+		if sourceWindow == 0 {
+			earliest, err = rm.db.GetEarliestRawResultTime(t.ID)
+			if err != nil {
+				log.Printf("RollupManager: Error getting earliest raw time: %v", err)
+				return time.Time{}, err
+			}
+		} else {
+			earliest, err = rm.db.GetEarliestAggregatedResultTime(t.ID, sourceWindow)
+			if err != nil {
+				log.Printf("RollupManager: Error getting earliest aggregated time (w=%d): %v", sourceWindow, err)
+				return time.Time{}, err
+			}
 		}
 		if earliest.IsZero() {
-			// No raw data? Nothing to roll up.
-			return
+			// No source data yet; nothing to roll up.
+			return time.Time{}, nil
 		}
 		// Truncate to window alignment
-		start = earliest.UTC().Truncate(time.Duration(windowSeconds) * time.Second)
+		start = earliest.UTC().Truncate(windowDuration)
+		nextWindowStart = start
+	} else {
+		start = lastTime.UTC()
+		nextWindowStart = start.Add(windowDuration)
+		lastCommittedEnd = nextWindowStart
 	}
-
-	// Align next window
-	// If lastTime was 12:00:00, next window starts 12:00:00 + window (covering [12:00:00 + w, ...))
-	// Wait, `lastTime` is the *start* of the last processed window.
-	// So next window starts at `lastTime + window`.
-	nextWindowStart := start.Add(time.Duration(windowSeconds) * time.Second)
-
-	// If start was simulated (Zero -> 24h ago), we might need to align it strictly.
-	if lastTime.IsZero() {
-		nextWindowStart = start // Start fresh from that point
-	}
-
-	// Safety: don't process future
-	// Cutoff logic: Now - (MaxTimeout + CommitBuffer + 1s)
-	// MaxTimeout is in t.Timeout (seconds). Buffer is 2s (from Scheduler).
-	cutoff := rm.clock.Now().UTC().Add(-time.Duration(t.Timeout+3) * time.Second)
 
 	// Collect all aggregated results to commit in a single transaction
 	var results []*db.AggregatedResult
 
 	for {
-		windowEnd := nextWindowStart.Add(time.Duration(windowSeconds) * time.Second)
+		windowEnd := nextWindowStart.Add(windowDuration)
 		if windowEnd.After(cutoff) {
 			break // Caught up
 		}
 
-		agg := rm.aggregateWindow(t, windowSeconds, sourceWindow, nextWindowStart, windowEnd)
+		agg, err := rm.aggregateWindow(t, windowSeconds, sourceWindow, nextWindowStart, windowEnd)
+		if err != nil {
+			// Commit any strictly contiguous successful windows preceding the failure,
+			// but never skip past the failed window.
+			if len(results) > 0 {
+				if writeErr := rm.db.AddAggregatedResults(results); writeErr != nil {
+					log.Printf("RollupManager: Failed to save partial batch AggResults for %s (w=%ds): %v", t.Name, windowSeconds, writeErr)
+					return time.Time{}, writeErr
+				}
+				lastCommittedEnd = results[len(results)-1].Time.UTC().Add(windowDuration)
+			}
+			return lastCommittedEnd, err
+		}
 		if agg != nil {
 			results = append(results, agg)
 		}
@@ -235,11 +271,15 @@ func (rm *RollupManager) processTargetWindow(t db.Target, windowSeconds int, sou
 	if len(results) > 0 {
 		if err := rm.db.AddAggregatedResults(results); err != nil {
 			log.Printf("RollupManager: Failed to save batch AggResults for %s (w=%ds): %v", t.Name, windowSeconds, err)
+			return time.Time{}, err
 		}
+		lastCommittedEnd = results[len(results)-1].Time.UTC().Add(windowDuration)
 	}
+
+	return lastCommittedEnd, nil
 }
 
-func (rm *RollupManager) aggregateWindow(t db.Target, windowSeconds int, sourceWindow int, start, end time.Time) *db.AggregatedResult {
+func (rm *RollupManager) aggregateWindow(t db.Target, windowSeconds int, sourceWindow int, start, end time.Time) (*db.AggregatedResult, error) {
 	// Source Data Fetching
 	var tDigest *tdigest.TDigest
 	var timeoutCount int64
@@ -251,14 +291,17 @@ func (rm *RollupManager) aggregateWindow(t db.Target, windowSeconds int, sourceW
 		raws, err := rm.db.GetRawResults(t.ID, start, end, -1)
 		if err != nil {
 			log.Printf("RollupManager: Error fetching raw results: %v", err)
-			return nil
+			return nil, err
 		}
 		rowsProcessed = len(raws)
 		if len(raws) == 0 {
 			return rm.createEmptyRollup(t, windowSeconds, start)
 		}
 
-		tDigest, _ = tdigest.New(tdigest.Compression(100))
+		tDigest, err = tdigest.New(tdigest.Compression(100))
+		if err != nil {
+			return nil, err
+		}
 		for _, r := range raws {
 			if r.Latency == -1 {
 				timeoutCount++
@@ -269,22 +312,21 @@ func (rm *RollupManager) aggregateWindow(t db.Target, windowSeconds int, sourceW
 
 	} else {
 		// Aggregate from Sub-Rollup
-		// Fetch aggregated results for the source window that fall within this window
-		// start inclusive, end exclusive?
-		// Yes, [start, end).
-		// Note: The sub-rollups MUST align perfectly if Validated.
-
+		// Fetch aggregated results for the source window that fall within [start, end).
 		results, err := rm.db.GetAggregatedResults(t.ID, sourceWindow, start, end)
 		if err != nil {
 			log.Printf("RollupManager: Error fetching aggregated results (w=%d): %v", sourceWindow, err)
-			return nil
+			return nil, err
 		}
 		rowsProcessed = len(results)
 		if len(results) == 0 {
 			return rm.createEmptyRollup(t, windowSeconds, start)
 		}
 
-		tDigest, _ = tdigest.New(tdigest.Compression(100))
+		tDigest, err = tdigest.New(tdigest.Compression(100))
+		if err != nil {
+			return nil, err
+		}
 		for _, res := range results {
 			timeoutCount += res.TimeoutCount
 			if len(res.TDigestData) > 0 {
@@ -299,28 +341,34 @@ func (rm *RollupManager) aggregateWindow(t db.Target, windowSeconds int, sourceW
 	tdBytes, err := db.SerializeTDigest(tDigest)
 	if err != nil {
 		log.Printf("RollupManager: Serialization failed: %v", err)
-		return nil
+		return nil, err
 	}
 
 	log.Printf("RollupManager: Aggregated %s (w=%ds, start=%s): %d rows, %d timeouts", t.Name, windowSeconds, start.Format("15:04:05"), rowsProcessed, timeoutCount)
 
 	return &db.AggregatedResult{
-		Time:          start,
+		Time:          start.UTC(),
 		TargetID:      t.ID,
 		WindowSeconds: windowSeconds,
 		TDigestData:   tdBytes,
 		TimeoutCount:  timeoutCount,
-	}
+	}, nil
 }
 
-func (rm *RollupManager) createEmptyRollup(t db.Target, windowSeconds int, start time.Time) *db.AggregatedResult {
-	td, _ := tdigest.New(tdigest.Compression(100))
-	tdBytes, _ := db.SerializeTDigest(td)
+func (rm *RollupManager) createEmptyRollup(t db.Target, windowSeconds int, start time.Time) (*db.AggregatedResult, error) {
+	td, err := tdigest.New(tdigest.Compression(100))
+	if err != nil {
+		return nil, err
+	}
+	tdBytes, err := db.SerializeTDigest(td)
+	if err != nil {
+		return nil, err
+	}
 	return &db.AggregatedResult{
-		Time:          start,
+		Time:          start.UTC(),
 		TargetID:      t.ID,
 		WindowSeconds: windowSeconds,
 		TDigestData:   tdBytes,
 		TimeoutCount:  0,
-	}
+	}, nil
 }

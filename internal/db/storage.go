@@ -46,6 +46,7 @@ type Store interface {
 	DeleteAggregatedResultsBefore(targetID int64, windowSeconds int, cutoff time.Time) error
 	DeleteAggregatedResultsByWindow(targetID int64, windowSeconds int) error
 	GetEarliestRawResultTime(targetID int64) (time.Time, error)
+	GetEarliestAggregatedResultTime(targetID int64, windowSeconds int) (time.Time, error)
 
 	// Status Page Stats
 	GetDBSizeBytes() (int64, error)
@@ -502,6 +503,18 @@ func (d *DB) DeleteAggregatedResultsByWindow(targetID int64, windowSeconds int) 
 func (d *DB) GetEarliestRawResultTime(targetID int64) (time.Time, error) {
 	var ns sql.NullString
 	err := d.QueryRow(`SELECT MIN(time) FROM raw_results WHERE target_id = ?`, targetID).Scan(&ns)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if ns.Valid {
+		return parseDBTime(ns.String)
+	}
+	return time.Time{}, nil
+}
+
+func (d *DB) GetEarliestAggregatedResultTime(targetID int64, windowSeconds int) (time.Time, error) {
+	var ns sql.NullString
+	err := d.QueryRow(`SELECT MIN(time) FROM aggregated_results WHERE target_id = ? AND window_seconds = ?`, targetID, windowSeconds).Scan(&ns)
 	if err != nil {
 		return time.Time{}, err
 	}

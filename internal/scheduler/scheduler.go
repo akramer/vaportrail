@@ -78,6 +78,7 @@ func (s *Scheduler) Start() error {
 
 	s.batchWG.Add(1)
 	go s.runBatchWriter()
+	s.rollupManager.RunOnce()
 	s.rollupManager.Start()
 	s.retentionManager.Start()
 

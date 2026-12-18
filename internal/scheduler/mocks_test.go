@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"sync"
 	"time"
 	"vaportrail/internal/db"
 	"vaportrail/internal/probe"
@@ -9,6 +10,7 @@ import (
 
 // MockStore implements db.Store for testing
 type MockStore struct {
+	mu                sync.Mutex
 	Targets           map[int64]db.Target
 	Results           map[int64][]db.Result // Legacy
 	RawResults        map[int64][]db.RawResult
@@ -34,6 +36,8 @@ func (m *MockStore) AddTarget(t *db.Target) (int64, error) {
 	if m.AddTargetFn != nil {
 		return m.AddTargetFn(t)
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	id := int64(len(m.Targets) + 1)
 	t.ID = id
 	m.Targets[id] = *t
@@ -41,6 +45,8 @@ func (m *MockStore) AddTarget(t *db.Target) (int64, error) {
 }
 
 func (m *MockStore) UpdateTarget(t *db.Target) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if _, ok := m.Targets[t.ID]; !ok {
 		return errors.New("target not found")
 	}
@@ -52,6 +58,8 @@ func (m *MockStore) GetTargets() ([]db.Target, error) {
 	if m.GetTargetsFn != nil {
 		return m.GetTargetsFn()
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var targets []db.Target
 	for _, t := range m.Targets {
 		targets = append(targets, t)
@@ -63,11 +71,15 @@ func (m *MockStore) DeleteTarget(id int64) error {
 	if m.DeleteTargetFn != nil {
 		return m.DeleteTargetFn(id)
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	delete(m.Targets, id)
 	return nil
 }
 
 func (m *MockStore) GetTarget(id int64) (*db.Target, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if t, ok := m.Targets[id]; ok {
 		return &t, nil
 	}
@@ -78,19 +90,27 @@ func (m *MockStore) AddResult(r *db.Result) error {
 	if m.AddResultFn != nil {
 		return m.AddResultFn(r)
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.Results[r.TargetID] = append(m.Results[r.TargetID], *r)
 	return nil
 }
 
 func (m *MockStore) GetResults(targetID int64, limit int) ([]db.Result, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	res := m.Results[targetID]
 	if len(res) > limit {
 		res = res[len(res)-limit:]
 	}
-	return res, nil
+	out := make([]db.Result, len(res))
+	copy(out, res)
+	return out, nil
 }
 
 func (m *MockStore) GetResultsByTime(targetID int64, start, end time.Time) ([]db.Result, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var res []db.Result
 	for _, r := range m.Results[targetID] {
 		if (r.Time.After(start) || r.Time.Equal(start)) && (r.Time.Before(end) || r.Time.Equal(end)) {
@@ -108,6 +128,8 @@ func (m *MockStore) Close() error {
 }
 
 func (m *MockStore) AddRawResults(results []db.RawResult) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, r := range results {
 		m.RawResults[r.TargetID] = append(m.RawResults[r.TargetID], r)
 	}
@@ -115,11 +137,15 @@ func (m *MockStore) AddRawResults(results []db.RawResult) error {
 }
 
 func (m *MockStore) AddAggregatedResult(r *db.AggregatedResult) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.AggregatedResults[r.TargetID] = append(m.AggregatedResults[r.TargetID], *r)
 	return nil
 }
 
 func (m *MockStore) AddAggregatedResults(results []*db.AggregatedResult) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, r := range results {
 		m.AggregatedResults[r.TargetID] = append(m.AggregatedResults[r.TargetID], *r)
 	}
@@ -127,6 +153,8 @@ func (m *MockStore) AddAggregatedResults(results []*db.AggregatedResult) error {
 }
 
 func (m *MockStore) GetLastRollupTime(targetID int64, windowSeconds int) (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var maxTime time.Time
 	for _, r := range m.AggregatedResults[targetID] {
 		if r.WindowSeconds == windowSeconds {
@@ -139,6 +167,8 @@ func (m *MockStore) GetLastRollupTime(targetID int64, windowSeconds int) (time.T
 }
 
 func (m *MockStore) GetRawResults(targetID int64, start, end time.Time, limit int) ([]db.RawResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var res []db.RawResult
 	for _, r := range m.RawResults[targetID] {
 		if (r.Time.After(start) || r.Time.Equal(start)) && r.Time.Before(end) {
@@ -154,6 +184,8 @@ func (m *MockStore) GetRawResults(targetID int64, start, end time.Time, limit in
 }
 
 func (m *MockStore) GetAggregatedResults(targetID int64, windowSeconds int, start, end time.Time) ([]db.AggregatedResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var res []db.AggregatedResult
 	for _, r := range m.AggregatedResults[targetID] {
 		if r.WindowSeconds == windowSeconds && (r.Time.After(start) || r.Time.Equal(start)) && r.Time.Before(end) {
@@ -164,6 +196,8 @@ func (m *MockStore) GetAggregatedResults(targetID int64, windowSeconds int, star
 }
 
 func (m *MockStore) DeleteRawResultsBefore(targetID int64, cutoff time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var keep []db.RawResult
 	for _, r := range m.RawResults[targetID] {
 		// Keep if time is >= cutoff (not strictly before)
@@ -176,6 +210,8 @@ func (m *MockStore) DeleteRawResultsBefore(targetID int64, cutoff time.Time) err
 }
 
 func (m *MockStore) DeleteAggregatedResultsBefore(targetID int64, windowSeconds int, cutoff time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var keep []db.AggregatedResult
 	for _, r := range m.AggregatedResults[targetID] {
 		// Only filter if matching windowSeconds
@@ -193,6 +229,8 @@ func (m *MockStore) DeleteAggregatedResultsBefore(targetID int64, windowSeconds 
 }
 
 func (m *MockStore) DeleteAggregatedResultsByWindow(targetID int64, windowSeconds int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var keep []db.AggregatedResult
 	for _, r := range m.AggregatedResults[targetID] {
 		if r.WindowSeconds != windowSeconds {
@@ -204,10 +242,26 @@ func (m *MockStore) DeleteAggregatedResultsByWindow(targetID int64, windowSecond
 }
 
 func (m *MockStore) GetEarliestRawResultTime(targetID int64) (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var minTime time.Time
 	for _, r := range m.RawResults[targetID] {
 		if minTime.IsZero() || r.Time.Before(minTime) {
 			minTime = r.Time
+		}
+	}
+	return minTime, nil
+}
+
+func (m *MockStore) GetEarliestAggregatedResultTime(targetID int64, windowSeconds int) (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var minTime time.Time
+	for _, r := range m.AggregatedResults[targetID] {
+		if r.WindowSeconds == windowSeconds {
+			if minTime.IsZero() || r.Time.Before(minTime) {
+				minTime = r.Time
+			}
 		}
 	}
 	return minTime, nil
@@ -235,6 +289,8 @@ func (m *MockStore) GetTDigestStats() ([]db.TDigestStat, error) {
 }
 
 func (m *MockStore) GetRawStats() (*db.RawStats, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	// Calculate from in-memory map
 	var count int64
 	for key := range m.RawResults {
