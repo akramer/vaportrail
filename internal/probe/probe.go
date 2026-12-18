@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"net"
 	"net/http"
@@ -50,8 +51,11 @@ func GetConfig(probeType, address string) (Config, error) {
 
 	switch probeType {
 	case "ping":
+		if strings.HasPrefix(strings.TrimSpace(address), "-") {
+			return Config{}, fmt.Errorf("invalid ping address %q: must not start with '-'", address)
+		}
 		cfg.Command = "ping"
-		cfg.Args = []string{"-c", "1", address}
+		cfg.Args = []string{"-c", "1", "--", address}
 		cfg.Pattern = "time=(?P<val>[0-9.]+) ms"
 		var err error
 		cfg.CompiledPattern, err = regexp.Compile(cfg.Pattern)
@@ -122,10 +126,16 @@ func isTimeout(err error) bool {
 	return false
 }
 
-func runHTTP(ctx context.Context, address string) (float64, error) {
-	if !strings.HasPrefix(address, "http") {
-		address = "http://" + address
+func normalizeHTTPAddress(address string) string {
+	lower := strings.ToLower(address)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return address
 	}
+	return "http://" + address
+}
+
+func runHTTP(ctx context.Context, address string) (float64, error) {
+	address = normalizeHTTPAddress(address)
 
 	req, err := http.NewRequestWithContext(ctx, "GET", address, nil)
 	if err != nil {
@@ -147,14 +157,22 @@ func runHTTP(ctx context.Context, address string) (float64, error) {
 	return float64(time.Since(start).Nanoseconds()), nil
 }
 
+func formatDNSAddress(address string) string {
+	if _, _, err := net.SplitHostPort(address); err == nil {
+		return address
+	}
+	host := address
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	return net.JoinHostPort(host, "53")
+}
+
 func runDNS(ctx context.Context, address string) (float64, error) {
 	// Query the DNS server at `address` for "example.com" A record
 	// using raw DNS packet construction
 
-	targetAddr := address
-	if !strings.Contains(targetAddr, ":") {
-		targetAddr = targetAddr + ":53"
-	}
+	targetAddr := formatDNSAddress(address)
 
 	// Build a minimal DNS query packet
 	// Header: 12 bytes
@@ -252,8 +270,37 @@ func runDNS(ctx context.Context, address string) (float64, error) {
 	return elapsed, nil
 }
 
+func buildPingArgs(cfg Config) []string {
+	if cfg.Timeout <= 0 || cfg.Command != "ping" {
+		return append([]string(nil), cfg.Args...)
+	}
+
+	seconds := max(1, int(math.Ceil(cfg.Timeout.Seconds())))
+	timeoutArgs := []string{"-W", strconv.Itoa(seconds)}
+
+	sepIdx := -1
+	for i, arg := range cfg.Args {
+		if arg == "--" {
+			sepIdx = i
+			break
+		}
+	}
+
+	args := make([]string, 0, len(cfg.Args)+len(timeoutArgs))
+	if sepIdx >= 0 {
+		args = append(args, cfg.Args[:sepIdx]...)
+		args = append(args, timeoutArgs...)
+		args = append(args, cfg.Args[sepIdx:]...)
+	} else {
+		args = append(args, timeoutArgs...)
+		args = append(args, cfg.Args...)
+	}
+	return args
+}
+
 // runPing executes the ping command and parses the result
 func runPing(ctx context.Context, cfg Config) (float64, error) {
+	cfg.Args = buildPingArgs(cfg)
 	return runCommand(ctx, cfg)
 }
 
@@ -263,6 +310,15 @@ func runCommand(ctx context.Context, cfg Config) (float64, error) {
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return 0, fmt.Errorf("probe timed out after %v", cfg.Timeout)
+		}
+		if cfg.Type == "ping" {
+			outLower := strings.ToLower(string(output))
+			if strings.Contains(outLower, "100% packet loss") ||
+				strings.Contains(outLower, "100.0% packet loss") ||
+				strings.Contains(outLower, "0 received") ||
+				strings.Contains(outLower, "0 packets received") {
+				return 0, fmt.Errorf("probe timed out: %s", strings.TrimSpace(string(output)))
+			}
 		}
 		return 0, fmt.Errorf("command failed: %v, output: %s", err, string(output))
 	}
