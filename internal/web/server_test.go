@@ -789,6 +789,48 @@ func TestHandleGetResults_RawTimeouts(t *testing.T) {
 	}
 }
 
+func TestHandleGetResults_EmptyReturnsEmptyJSONArray(t *testing.T) {
+	s, database := setupTestServer(t)
+	defer database.Close()
+
+	target := &db.Target{
+		Name:              "Empty Results Target",
+		Address:           "example.com",
+		ProbeType:         "http",
+		RetentionPolicies: `[{"window": 0, "retention": 604800}, {"window": 60, "retention": 15768000}]`,
+	}
+	id, err := database.AddTarget(target)
+	if err != nil {
+		t.Fatalf("Failed to add target: %v", err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	start := now.Add(-1 * time.Hour).Format(time.RFC3339)
+	end := now.Format(time.RFC3339)
+
+	// Aggregated empty results
+	req := httptest.NewRequest("GET", "/api/results/"+strconv.FormatInt(id, 10)+"?start="+start+"&end="+end, nil)
+	rr := httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("Expected status 200 for empty aggregated results, got %d", rr.Code)
+	}
+	if got := strings.TrimSpace(rr.Body.String()); got != "[]" {
+		t.Fatalf("Expected empty aggregated results to return [], got %q", got)
+	}
+
+	// Raw empty results
+	req = httptest.NewRequest("GET", "/api/results/"+strconv.FormatInt(id, 10)+"?start="+start+"&end="+end+"&raw=true", nil)
+	rr = httptest.NewRecorder()
+	s.router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("Expected status 200 for empty raw results, got %d", rr.Code)
+	}
+	if got := strings.TrimSpace(rr.Body.String()); got != "[]" {
+		t.Fatalf("Expected empty raw results to return [], got %q", got)
+	}
+}
+
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && s[0:len(substr)] == substr || len(s) > len(substr) && contains(s[1:], substr)
 }

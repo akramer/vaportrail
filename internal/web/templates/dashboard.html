@@ -415,9 +415,11 @@
 
         const url = '/api/results/' + id + '?start=' + start.toISOString() + '&end=' + end.toISOString();
         const res = await fetch(url);
-        const data = await res.json();
-
-        if (!data) return;
+        if (!res.ok) {
+            console.error('Failed to load chart data for target', id, res.status);
+            return;
+        }
+        const data = (await res.json()) || [];
 
         const canvas = document.getElementById(canvasId);
         if (!canvas) return; // Canvas might be gone if target deleted

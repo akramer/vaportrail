@@ -136,8 +136,11 @@
         // 1. Fetch Aggregated Data (Always)
         const aggUrl = '/api/results/' + targetID + '?start=' + range.start.toISOString() + '&end=' + range.end.toISOString();
         const aggRes = await fetch(aggUrl);
-        const aggData = await aggRes.json();
-        if (!aggData) return;
+        if (!aggRes.ok) {
+            console.error("Failed to load aggregated data", aggRes.status);
+            return;
+        }
+        const aggData = (await aggRes.json()) || [];
 
         let rawData = [];
         const showRaw = document.getElementById('show-raw').checked;
@@ -155,7 +158,7 @@
                     console.error("Failed to load raw data", rawRes);
                 }
             } else {
-                rawData = await rawRes.json();
+                rawData = (await rawRes.json()) || [];
             }
         }
 

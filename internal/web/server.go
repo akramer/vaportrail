@@ -462,7 +462,7 @@ func (s *Server) handleGetResults(w http.ResponseWriter, r *http.Request) {
 		window = 60
 	}
 
-	var apiResults []APIResult
+	apiResults := make([]APIResult, 0)
 
 	if r.URL.Query().Get("raw") == "true" {
 		// User: "render the first 1000"
