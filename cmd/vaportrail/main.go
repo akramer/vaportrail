@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -26,18 +27,8 @@ func main() {
 	sched := scheduler.New(dbConn)
 
 	// Add a sample target if none exist
-	targets, _ := dbConn.GetTargets()
-	if len(targets) == 0 {
-		log.Println("Adding sample target: Google")
-		_, err := dbConn.AddTarget(&db.Target{
-			Name:        "Google",
-			Address:     "google.com",
-			ProbeType:   "ping",
-			ProbeConfig: "",
-		})
-		if err != nil {
-			log.Printf("Failed to add sample target: %v", err)
-		}
+	if err := ensureSampleTarget(dbConn); err != nil {
+		log.Printf("Failed to ensure sample target: %v", err)
 	}
 
 	if err := sched.Start(); err != nil {
@@ -57,4 +48,27 @@ func main() {
 	sig := <-sigCh
 	log.Printf("Received %s, shutting down...", sig)
 	sched.Stop()
+}
+
+func ensureSampleTarget(dbConn db.Store) error {
+	targets, err := dbConn.GetTargets()
+	if err != nil {
+		return fmt.Errorf("failed to get targets: %w", err)
+	}
+	if len(targets) > 0 {
+		return nil
+	}
+
+	log.Println("Adding sample target: Google")
+	_, err = dbConn.AddTarget(&db.Target{
+		Name:              "Google",
+		Address:           "google.com",
+		ProbeType:         "ping",
+		ProbeConfig:       "",
+		RetentionPolicies: scheduler.DefaultPoliciesJSON(),
+	})
+	if err != nil {
+		return fmt.Errorf("failed to add sample target: %w", err)
+	}
+	return nil
 }
