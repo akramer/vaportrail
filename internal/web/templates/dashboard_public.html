@@ -39,9 +39,9 @@
             <button onclick="setRange('30d')">Last 30d</button>
 
             <span style="margin-left: 20px;">Range:</span>
-            <input type="datetime-local" id="start-time">
+            <input type="datetime-local" id="start-time" step="1">
             <span>to</span>
-            <input type="datetime-local" id="end-time">
+            <input type="datetime-local" id="end-time" step="1">
             <button onclick="updateAllGraphs()">Go</button>
 
             <span style="margin-left: 20px;">Graph Mode:</span>
@@ -194,8 +194,8 @@
                 }
             }
 
-            async function loadGraphChart(graph, enableAnimation = true) {
-                const range = getInputs();
+            async function loadGraphChart(graph, enableAnimation = true, explicitRange = null) {
+                const range = explicitRange || getInputs();
                 if (!range) return;
 
                 const targetIds = graph.TargetIDs || [];
@@ -235,13 +235,13 @@
                     animate: enableAnimation,
                     onZoomComplete: function (start, end) {
                         setInputs(start, end);
-                        updateAllGraphs(false);
+                        updateAllGraphs(false, { start, end });
                     }
                 });
             }
 
-            async function updateAllGraphs(enableAnimation = true) {
-                const range = getInputs();
+            async function updateAllGraphs(enableAnimation = true, explicitRange = null) {
+                const range = explicitRange || getInputs();
                 if (range) {
                     VaporTrail.updateURLTimeParams(range.start, range.end);
                 }
@@ -249,7 +249,7 @@
                 const res = await fetch(`/public/${publicSlug}/graphs`);
                 const graphs = await res.json() || [];
                 for (const graph of graphs) {
-                    loadGraphChart(graph, enableAnimation);
+                    loadGraphChart(graph, enableAnimation, range);
                 }
             }
 

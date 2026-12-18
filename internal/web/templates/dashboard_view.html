@@ -21,9 +21,9 @@
     <button onclick="setRange('30d')">Last 30d</button>
 
     <span style="margin-left: 20px;">Range:</span>
-    <input type="datetime-local" id="start-time">
+    <input type="datetime-local" id="start-time" step="1">
     <span>to</span>
-    <input type="datetime-local" id="end-time">
+    <input type="datetime-local" id="end-time" step="1">
     <button onclick="updateAllGraphs()">Go</button>
 
     <span style="margin-left: 20px;">Graph Mode:</span>
@@ -280,8 +280,8 @@
         }
     }
 
-    async function loadGraphChart(graph, enableAnimation = true) {
-        const range = getInputs();
+    async function loadGraphChart(graph, enableAnimation = true, explicitRange = null) {
+        const range = explicitRange || getInputs();
         if (!range) return;
 
         const targetIds = graph.TargetIDs || [];
@@ -324,16 +324,16 @@
                 setInputs(start, end);
                 VaporTrail.updateURLTimeParams(start, end); // NOTE: updateAllGraphs handles full state push, but this helper is convenient if we just wanted time.
                 // However, updateAllGraphs handles ID preservation too.
-                updateAllGraphs(false);
+                updateAllGraphs(false, { start, end });
             }
         });
     }
 
-    async function updateAllGraphs(enableAnimation = true) {
+    async function updateAllGraphs(enableAnimation = true, explicitRange = null) {
         if (!currentDashboardId) return;
 
         // Sync to URL
-        const range = getInputs();
+        const range = explicitRange || getInputs();
         if (range) {
             // Preserve dashboard ID in URL
             const url = new URL(window.location);
@@ -346,7 +346,7 @@
         const res = await fetch(`/api/dashboards/${currentDashboardId}/graphs`);
         const graphs = await res.json() || [];
         for (const graph of graphs) {
-            loadGraphChart(graph, enableAnimation);
+            loadGraphChart(graph, enableAnimation, range);
         }
     }
 

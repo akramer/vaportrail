@@ -13,10 +13,10 @@
     </select>
 
     <span style="margin-left: 20px;">Start:</span>
-    <input type="datetime-local" id="start-time">
+    <input type="datetime-local" id="start-time" step="1">
 
     <span>End:</span>
-    <input type="datetime-local" id="end-time">
+    <input type="datetime-local" id="end-time" step="1">
 
     <button onclick="updateTimeRange()">Update</button>
     <button onclick="resetTimeRange()">Reset (Last 1h)</button>
@@ -259,14 +259,14 @@
         return null;
     }
 
-    function updateTimeRange() {
-        const range = getTimeRange();
+    function updateTimeRange(explicitRange = null) {
+        const range = explicitRange || getTimeRange();
         if (range) {
             VaporTrail.updateURLTimeParams(range.start, range.end);
         }
         // Reload all charts with new time range
         for (const t of currentTargets) {
-            loadChart(t.ID, 'chart-' + t.ID);
+            loadChart(t.ID, 'chart-' + t.ID, range);
         }
     }
 
@@ -401,9 +401,9 @@
         }
     }
 
-    async function loadChart(id, canvasId) {
+    async function loadChart(id, canvasId, explicitRange = null) {
         let start, end;
-        const userRange = getTimeRange();
+        const userRange = explicitRange || getTimeRange();
 
         if (userRange) {
             start = userRange.start;
@@ -436,7 +436,7 @@
             onZoomComplete: function (start, end) {
                 setTimeInputs(start, end);
                 VaporTrail.updateURLTimeParams(start, end);
-                updateTimeRange(); // Ensure graphs reload if needed, though they might update internally
+                updateTimeRange({ start, end }); // Ensure graphs reload if needed, though they might update internally
             }
         });
     }

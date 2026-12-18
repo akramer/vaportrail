@@ -21,9 +21,9 @@
     <button onclick="moveTime(60)">+1h</button>
 
     <span style="margin-left: 20px;">Range:</span>
-    <input type="datetime-local" id="start-time">
+    <input type="datetime-local" id="start-time" step="1">
     <span>to</span>
-    <input type="datetime-local" id="end-time">
+    <input type="datetime-local" id="end-time" step="1">
     <button onclick="updateFromInputs()">Go</button>
 
     <span style="margin-left: 20px;">Graph Mode: </span>
@@ -121,14 +121,14 @@
         const urlParams = VaporTrail.getTimeParamsFromURL();
         if (urlParams) {
             setInputs(urlParams.start, urlParams.end);
-            loadChart();
+            loadChart(true, urlParams);
         } else {
             setRange('1h');
         }
     });
 
-    async function loadChart(enableAnimation = true) {
-        const range = getInputs();
+    async function loadChart(enableAnimation = true, explicitRange = null) {
+        const range = explicitRange || getInputs();
         if (!range) return;
 
         VaporTrail.updateURLTimeParams(range.start, range.end);
@@ -181,7 +181,7 @@
             animate: enableAnimation,
             onZoomComplete: function (start, end) {
                 setInputs(start, end);
-                loadChart(false);
+                loadChart(false, { start, end });
             }
         });
     }
