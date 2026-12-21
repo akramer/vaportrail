@@ -30,8 +30,25 @@ import (
 //go:embed templates/*.html
 var templatesJS embed.FS
 
-//go:embed static/*
+//go:embed static
 var staticFS embed.FS
+
+type PageData struct {
+	Name        string
+	NeedsCharts bool
+	ActiveNav   string
+}
+
+type GraphPageData struct {
+	*db.Target
+	NeedsCharts bool
+	ActiveNav   string
+}
+
+type PublicDashboardPageData struct {
+	*db.Dashboard
+	NeedsCharts bool
+}
 
 type Server struct {
 	cfg       *config.ServerConfig
@@ -371,7 +388,11 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	if err := s.templates.ExecuteTemplate(w, "dashboard.html", nil); err != nil {
+	data := PageData{
+		NeedsCharts: true,
+		ActiveNav:   "targets",
+	}
+	if err := s.templates.ExecuteTemplate(w, "dashboard.html", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
@@ -613,7 +634,12 @@ func (s *Server) handleGraph(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.templates.ExecuteTemplate(w, "graph.html", target); err != nil {
+	data := GraphPageData{
+		Target:      target,
+		NeedsCharts: true,
+		ActiveNav:   "targets",
+	}
+	if err := s.templates.ExecuteTemplate(w, "graph.html", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
@@ -629,6 +655,8 @@ type StatusPageTimings struct {
 
 type StatusPageData struct {
 	Name          string
+	NeedsCharts   bool
+	ActiveNav     string
 	DBSize        int64
 	PageCount     int64
 	PageSize      int64
@@ -684,6 +712,8 @@ func (s *Server) handleStatusCleanupOrphanedData(w http.ResponseWriter, r *http.
 			}
 			data = StatusPageData{
 				Name:          "System Status",
+				NeedsCharts:   false,
+				ActiveNav:     "status",
 				RawStats:      &db.RawStats{},
 				CleanupReport: report,
 			}
@@ -749,6 +779,8 @@ func (s *Server) statusPageData(cleanupReport *db.OrphanedDataCleanupReport) (St
 
 	return StatusPageData{
 		Name:          "System Status",
+		NeedsCharts:   false,
+		ActiveNav:     "status",
 		DBSize:        dbSize,
 		PageCount:     pageCount,
 		PageSize:      pageSize,
@@ -1161,13 +1193,21 @@ func (s *Server) handleDeleteDashboardGraph(w http.ResponseWriter, r *http.Reque
 // Dashboard page handlers
 
 func (s *Server) handleDashboardCreatePage(w http.ResponseWriter, r *http.Request) {
-	if err := s.templates.ExecuteTemplate(w, "dashboard_create.html", nil); err != nil {
+	data := PageData{
+		NeedsCharts: false,
+		ActiveNav:   "create",
+	}
+	if err := s.templates.ExecuteTemplate(w, "dashboard_create.html", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
 
 func (s *Server) handleDashboardViewPage(w http.ResponseWriter, r *http.Request) {
-	if err := s.templates.ExecuteTemplate(w, "dashboard_view.html", nil); err != nil {
+	data := PageData{
+		NeedsCharts: true,
+		ActiveNav:   "dashboards",
+	}
+	if err := s.templates.ExecuteTemplate(w, "dashboard_view.html", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
@@ -1187,7 +1227,11 @@ func (s *Server) handlePublicDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.templates.ExecuteTemplate(w, "dashboard_public.html", dash); err != nil {
+	data := PublicDashboardPageData{
+		Dashboard:   dash,
+		NeedsCharts: true,
+	}
+	if err := s.templates.ExecuteTemplate(w, "dashboard_public.html", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
