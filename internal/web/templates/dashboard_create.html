@@ -1,433 +1,885 @@
 {{template "header" .}}
 
-<h1 id="page-title">Create Dashboard</h1>
+<div class="vt-form-narrow mx-auto">
+    <nav aria-label="Breadcrumb" class="mb-2">
+        <ol class="breadcrumb mb-0">
+            <li class="breadcrumb-item"><a href="/dashboards/view">Dashboards</a></li>
+            <li class="breadcrumb-item active" id="breadcrumb-current">Create Dashboard</li>
+        </ol>
+    </nav>
 
-<div class="form-group">
-    <label for="dashboard-name">Dashboard Name:</label>
-    <input type="text" id="dashboard-name" placeholder="My Dashboard" required>
-</div>
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div>
+            <h1 id="page-title" class="h2 mb-1">Create Dashboard</h1>
+            <p id="page-subtitle" class="text-body-secondary mb-0">Combine multiple targets into custom latency graphs.</p>
+        </div>
+        <a href="/dashboards/view" id="back-to-dashboards-link" class="btn btn-outline-secondary btn-sm">Back to Dashboards</a>
+    </div>
 
-<div class="form-group public-section">
-    <label>
-        <input type="checkbox" id="is-public" onchange="togglePublicSection()">
-        Make Dashboard Public
-    </label>
-    <div id="public-url-section" style="display: none; margin-top: 10px;">
-        <div class="public-url-container">
-            <label>Public URL:</label>
-            <div class="url-input-group">
-                <input type="text" id="public-url" readonly>
-                <button type="button" onclick="copyPublicUrl()" class="btn-copy">Copy</button>
-                <button type="button" onclick="regenerateSlug()" class="btn-regenerate">Regenerate</button>
-            </div>
+    <div id="form-alert"></div>
+
+    <div id="loading-state" class="card mb-4">
+        <div class="card-body d-flex align-items-center gap-3 py-4">
+            <div class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></div>
+            <span class="text-body-secondary">Loading dashboard builder...</span>
         </div>
     </div>
-</div>
 
-<div class="graphs-section">
-    <h2>Graphs</h2>
-    <div id="graphs-container"></div>
-    <button type="button" onclick="addGraph()">+ Add Graph</button>
-</div>
+    <section id="not-found-card" class="card border-danger mb-4" aria-labelledby="not-found-heading" hidden>
+        <div class="card-body p-4">
+            <h2 id="not-found-heading" class="h4 text-danger mb-2">Dashboard not found</h2>
+            <p id="not-found-message" class="text-body-secondary mb-3">
+                The requested dashboard could not be found. It may have been deleted or the link may be invalid.
+            </p>
+            <div class="d-flex flex-wrap gap-2">
+                <a href="/dashboards/view" class="btn btn-primary">Back to Dashboards</a>
+                <a href="/dashboards/create" class="btn btn-outline-secondary">Create New Dashboard</a>
+            </div>
+        </div>
+    </section>
 
-<div class="form-actions" style="margin-top: 20px;">
-    <button onclick="saveDashboard()" class="btn-primary">Save Dashboard</button>
-    <button onclick="window.location.href='/dashboards/view'" class="btn-secondary">Cancel</button>
+    <form id="dashboard-builder-form" novalidate hidden>
+        <section class="card mb-4" aria-labelledby="dashboard-details-heading">
+            <div class="card-header">
+                <h2 id="dashboard-details-heading" class="h5 mb-0">Dashboard Details</h2>
+            </div>
+            <div class="card-body">
+                <div>
+                    <label for="dashboard-name" class="form-label fw-medium">
+                        Dashboard Name <span class="text-danger" aria-hidden="true">*</span>
+                    </label>
+                    <input type="text" id="dashboard-name" class="form-control" placeholder="e.g., Production Edge Latency" autocomplete="off" required>
+                    <div class="form-text">Choose a unique name to identify this dashboard.</div>
+                </div>
+            </div>
+        </section>
+
+        <section class="card mb-4" aria-labelledby="public-sharing-heading">
+            <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <h2 id="public-sharing-heading" class="h5 mb-0">Public Sharing</h2>
+                <span id="public-status-badge" class="badge text-bg-secondary">Private</span>
+            </div>
+            <div class="card-body">
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" role="switch" id="is-public">
+                    <label class="form-check-label fw-medium" for="is-public">Make Dashboard Public</label>
+                </div>
+                <div id="public-toggle-help" class="form-text mt-1">
+                    Enable this switch and save the dashboard to generate a read-only public link.
+                </div>
+
+                <div id="public-url-section" class="mt-3 pt-3 border-top" hidden>
+                    <label for="public-url" class="form-label fw-medium">Public URL</label>
+                    <div class="input-group">
+                        <input type="text" id="public-url" class="form-control font-monospace" readonly placeholder="URL will be generated when saved" aria-describedby="public-url-help">
+                        <button type="button" id="copy-public-url-btn" class="btn btn-outline-secondary" disabled>Copy</button>
+                        <button type="button" id="regenerate-slug-btn" class="btn btn-outline-danger" disabled>Regenerate URL</button>
+                    </div>
+                    <div id="public-url-help" class="form-text mt-2"></div>
+                </div>
+            </div>
+        </section>
+
+        <section class="mb-4" aria-labelledby="graphs-section-heading">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div class="d-flex align-items-center gap-2">
+                    <h2 id="graphs-section-heading" class="h4 mb-0">Graphs</h2>
+                    <span id="graphs-count-badge" class="badge rounded-pill text-bg-secondary">0 graphs</span>
+                </div>
+                <button type="button" id="add-graph-btn" class="btn btn-outline-primary btn-sm">+ Add Graph</button>
+            </div>
+
+            <div id="no-graphs-empty" class="card mb-3" hidden>
+                <div class="card-body text-center py-4 text-body-secondary">
+                    <p class="mb-2">No graphs configured for this dashboard yet.</p>
+                    <button type="button" id="empty-add-graph-btn" class="btn btn-outline-primary btn-sm">+ Add Graph</button>
+                </div>
+            </div>
+
+            <div id="graphs-container"></div>
+        </section>
+
+        <div class="d-flex flex-wrap align-items-center gap-2 pt-3 border-top">
+            <button type="submit" id="save-btn" class="btn btn-primary">Save Dashboard</button>
+            <a href="/dashboards/view" id="cancel-btn" class="btn btn-outline-secondary">Cancel</a>
+        </div>
+    </form>
 </div>
 
 <style>
-    .dashboard-form {
-        max-width: 800px;
-    }
-
-    .form-group {
-        margin-bottom: 15px;
-    }
-
-    .form-group label {
-        display: block;
-        margin-bottom: 5px;
-        font-weight: bold;
-    }
-
-    .form-group input[type="text"] {
-        width: 100%;
-        padding: 8px;
-        border: 1px solid #ccc;
-        border-radius: 4px;
-    }
-
-    .graphs-section {
-        margin-top: 20px;
-    }
-
-    .graph-item {
-        border: 1px solid #ddd;
-        padding: 15px;
-        margin-bottom: 15px;
-        border-radius: 4px;
-        background: #f9f9f9;
-    }
-
-    .graph-item h3 {
-        margin-top: 0;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-    }
-
-    .graph-item .remove-btn {
-        background: #ff4444;
-        color: white;
-        border: none;
-        padding: 5px 10px;
-        cursor: pointer;
-        border-radius: 4px;
-    }
-
-    .target-checkboxes {
-        max-height: 200px;
+    .vt-target-list {
+        max-height: 240px;
         overflow-y: auto;
-        border: 1px solid #ddd;
-        padding: 10px;
-        margin-top: 10px;
-        background: white;
     }
 
-    .target-checkboxes label {
-        display: block;
-        padding: 5px 0;
-    }
-
-    .btn-primary {
-        background: #007bff;
-        color: white;
-        border: none;
-        padding: 10px 20px;
+    .vt-target-option {
         cursor: pointer;
-        border-radius: 4px;
+        transition: background-color 0.12s ease;
     }
 
-    .btn-secondary {
-        background: #6c757d;
-        color: white;
-        border: none;
-        padding: 10px 20px;
-        cursor: pointer;
-        border-radius: 4px;
-        margin-left: 10px;
+    .vt-target-option:hover {
+        background-color: var(--bs-tertiary-bg);
     }
 
-    .public-section {
-        padding: 15px;
-        background: #f0f8ff;
-        border: 1px solid #cce5ff;
-        border-radius: 4px;
-    }
-
-    .public-section label {
-        font-weight: normal;
-    }
-
-    .public-url-container {
-        margin-top: 10px;
-    }
-
-    .url-input-group {
-        display: flex;
-        gap: 5px;
-        margin-top: 5px;
-    }
-
-    .url-input-group input {
-        flex: 1;
-        padding: 8px;
-        border: 1px solid #ccc;
-        border-radius: 4px;
-        background: #fff;
-    }
-
-    .btn-copy,
-    .btn-regenerate {
-        padding: 8px 15px;
-        border: none;
-        border-radius: 4px;
-        cursor: pointer;
-    }
-
-    .btn-copy {
-        background: #17a2b8;
-        color: white;
-    }
-
-    .btn-regenerate {
-        background: #ffc107;
-        color: black;
+    .vt-target-option[hidden] {
+        display: none !important;
     }
 </style>
 
 <script>
+(() => {
+    'use strict';
+
     let allTargets = [];
-    let graphCount = 0;
+    let graphSeq = 0;
     let editingDashboardId = null;
+    let initialGraphIds = [];
     let currentPublicSlug = '';
-    let currentIsPublic = false;
+    let savedIsPublic = false;
+    let isSaving = false;
+    let isFormDisabled = false;
 
-    async function init() {
-        // Load all targets
-        const res = await fetch('/api/targets');
-        allTargets = await res.json() || [];
+    const pageTitleEl = document.getElementById('page-title');
+    const pageSubtitleEl = document.getElementById('page-subtitle');
+    const breadcrumbCurrentEl = document.getElementById('breadcrumb-current');
+    const formAlertEl = document.getElementById('form-alert');
+    const loadingStateEl = document.getElementById('loading-state');
+    const notFoundCardEl = document.getElementById('not-found-card');
+    const notFoundMessageEl = document.getElementById('not-found-message');
+    const formEl = document.getElementById('dashboard-builder-form');
+    const nameInputEl = document.getElementById('dashboard-name');
+    const isPublicEl = document.getElementById('is-public');
+    const publicStatusBadgeEl = document.getElementById('public-status-badge');
+    const publicToggleHelpEl = document.getElementById('public-toggle-help');
+    const publicUrlSectionEl = document.getElementById('public-url-section');
+    const publicUrlInputEl = document.getElementById('public-url');
+    const copyPublicUrlBtn = document.getElementById('copy-public-url-btn');
+    const regenerateSlugBtn = document.getElementById('regenerate-slug-btn');
+    const publicUrlHelpEl = document.getElementById('public-url-help');
+    const graphsContainerEl = document.getElementById('graphs-container');
+    const graphsCountBadgeEl = document.getElementById('graphs-count-badge');
+    const noGraphsEmptyEl = document.getElementById('no-graphs-empty');
+    const addGraphBtn = document.getElementById('add-graph-btn');
+    const emptyAddGraphBtn = document.getElementById('empty-add-graph-btn');
+    const saveBtn = document.getElementById('save-btn');
+    const cancelBtn = document.getElementById('cancel-btn');
+    const backLinkEl = document.getElementById('back-to-dashboards-link');
 
-        // Check if editing an existing dashboard
-        const params = new URLSearchParams(window.location.search);
-        const dashboardId = params.get('id');
-        if (dashboardId) {
-            await loadDashboard(parseInt(dashboardId));
+    async function readErrorMessage(res, fallback) {
+        try {
+            const text = (await res.text()).trim();
+            return text || fallback;
+        } catch (_) {
+            return fallback;
+        }
+    }
+
+    function setFormDisabled(disabled) {
+        isFormDisabled = Boolean(disabled);
+        const controls = formEl.querySelectorAll('input, select, textarea, button');
+        for (const el of controls) {
+            el.disabled = isFormDisabled;
+        }
+        if (!isFormDisabled) {
+            updatePublicSharingUI();
+            updateGraphHeaders();
+        }
+    }
+
+    function setSavingState(saving) {
+        isSaving = Boolean(saving);
+        if (isSaving) {
+            saveBtn.disabled = true;
+            saveBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Saving...';
+            addGraphBtn.disabled = true;
+            emptyAddGraphBtn.disabled = true;
         } else {
-            // Add one empty graph by default
-            addGraph();
+            saveBtn.disabled = isFormDisabled;
+            saveBtn.textContent = 'Save Dashboard';
+            addGraphBtn.disabled = isFormDisabled;
+            emptyAddGraphBtn.disabled = isFormDisabled;
+        }
+        updatePublicSharingUI();
+    }
+
+    function showNotFound(message) {
+        loadingStateEl.hidden = true;
+        notFoundMessageEl.textContent = message;
+        notFoundCardEl.hidden = false;
+        cancelBtn.href = '/dashboards/view';
+        backLinkEl.href = '/dashboards/view';
+        setFormDisabled(true);
+        formEl.hidden = true;
+    }
+
+    function setEditHeader(id) {
+        pageTitleEl.textContent = 'Edit Dashboard';
+        pageSubtitleEl.textContent = 'Update dashboard details, sharing settings, and graph configuration.';
+        breadcrumbCurrentEl.textContent = 'Edit Dashboard';
+        document.title = 'Edit Dashboard - VaporTrail';
+        if (id) {
+            const viewUrl = '/dashboards/view?id=' + encodeURIComponent(String(id));
+            cancelBtn.href = viewUrl;
+            backLinkEl.href = viewUrl;
         }
     }
 
-    async function loadDashboard(id) {
-        editingDashboardId = id;
-        document.getElementById('page-title').textContent = 'Edit Dashboard';
+    function updatePublicSharingUI() {
+        const isChecked = isPublicEl.checked;
+        const hasSlug = Boolean(currentPublicSlug);
+        const canRegenerate = Boolean(editingDashboardId) && savedIsPublic && hasSlug;
 
-        // Load dashboard info
-        const dashRes = await fetch('/api/dashboards');
-        const dashboards = await dashRes.json() || [];
-        const dashboard = dashboards.find(d => d.ID === id);
-        if (dashboard) {
-            document.getElementById('dashboard-name').value = dashboard.Name;
+        if (!isChecked) {
+            publicUrlSectionEl.hidden = true;
+            publicUrlInputEl.value = '';
+            copyPublicUrlBtn.disabled = true;
+            regenerateSlugBtn.disabled = true;
+            publicUrlHelpEl.textContent = '';
 
-            // Set public settings
-            currentIsPublic = dashboard.IsPublic || false;
-            currentPublicSlug = dashboard.PublicSlug || '';
-            document.getElementById('is-public').checked = currentIsPublic;
-            togglePublicSection();
+            if (savedIsPublic) {
+                publicStatusBadgeEl.className = 'badge text-bg-warning';
+                publicStatusBadgeEl.textContent = 'Will become private on save';
+                publicToggleHelpEl.textContent = 'Public sharing will be disabled when you save. Existing public links will stop working.';
+            } else {
+                publicStatusBadgeEl.className = 'badge text-bg-secondary';
+                publicStatusBadgeEl.textContent = 'Private';
+                publicToggleHelpEl.textContent = 'Enable this switch and save the dashboard to generate a read-only public link.';
+            }
+            return;
         }
 
-        // Load graphs
-        const graphsRes = await fetch(`/api/dashboards/${id}/graphs`);
-        const graphs = await graphsRes.json() || [];
+        publicUrlSectionEl.hidden = false;
+        publicToggleHelpEl.textContent = 'Anyone with the public link can view this dashboard in read-only mode.';
 
-        for (const graph of graphs) {
-            addGraph(graph.Title, graph.TargetIDs || [], graph.ID);
+        if (hasSlug) {
+            publicUrlInputEl.value = window.location.origin + '/public/' + currentPublicSlug;
+            copyPublicUrlBtn.disabled = isFormDisabled;
+        } else {
+            publicUrlInputEl.value = '';
+            copyPublicUrlBtn.disabled = true;
         }
 
-        if (graphs.length === 0) {
-            addGraph();
+        regenerateSlugBtn.disabled = isFormDisabled || isSaving || !canRegenerate;
+
+        if (canRegenerate) {
+            publicStatusBadgeEl.className = 'badge text-bg-success';
+            publicStatusBadgeEl.textContent = 'Public';
+            publicUrlHelpEl.textContent = 'This dashboard is publicly accessible. Regenerating creates a new URL and immediately invalidates the old link.';
+        } else if (hasSlug && !savedIsPublic) {
+            publicStatusBadgeEl.className = 'badge text-bg-warning';
+            publicStatusBadgeEl.textContent = 'Public (save to activate)';
+            publicUrlHelpEl.textContent = 'This dashboard is currently private on the server. Save changes to re-enable public access before regenerating the URL.';
+        } else {
+            publicStatusBadgeEl.className = 'badge text-bg-info';
+            publicStatusBadgeEl.textContent = 'Public (unsaved)';
+            publicUrlHelpEl.textContent = 'Save the dashboard to generate and activate the public URL. Copy and Regenerate URL become available once saved.';
         }
     }
 
-    function addGraph(title = '', selectedTargetIds = [], graphId = null) {
-        graphCount++;
-        const container = document.getElementById('graphs-container');
+    function updateSelectedCount(card) {
+        const badge = card.querySelector('.target-selected-count');
+        if (!badge) return;
+        const count = card.querySelectorAll('.target-checkbox:checked').length;
+        badge.textContent = `${count} selected`;
+        badge.className = `badge rounded-pill target-selected-count ${count > 0 ? 'text-bg-primary' : 'text-bg-secondary'}`;
+    }
 
-        const div = document.createElement('div');
-        div.className = 'graph-item';
-        div.dataset.graphId = graphId || '';
+    function filterCardTargets(card, query) {
+        const normalized = String(query || '').trim().toLowerCase();
+        const options = card.querySelectorAll('.vt-target-option');
+        let visibleCount = 0;
 
-        let targetCheckboxes = '';
-        for (const t of allTargets) {
-            const checked = selectedTargetIds.includes(t.ID) ? 'checked' : '';
-            targetCheckboxes += `
-                <label>
-                    <input type="checkbox" value="${t.ID}" ${checked}>
-                    ${VaporTrail.escapeHTML(t.Name)} (${VaporTrail.escapeHTML(t.ProbeType)})
-                </label>
+        for (const opt of options) {
+            const haystack = opt.dataset.searchText || '';
+            const matches = normalized === '' || haystack.includes(normalized);
+            opt.hidden = !matches;
+            opt.classList.toggle('d-none', !matches);
+            if (matches) {
+                visibleCount++;
+            }
+        }
+
+        const emptyNotice = card.querySelector('.target-filter-empty');
+        if (emptyNotice) {
+            emptyNotice.hidden = visibleCount > 0;
+        }
+    }
+
+    function updateGraphHeaders() {
+        const cards = Array.from(graphsContainerEl.querySelectorAll('.graph-item'));
+        const total = cards.length;
+
+        graphsCountBadgeEl.textContent = total === 1 ? '1 graph' : `${total} graphs`;
+        noGraphsEmptyEl.hidden = total > 0;
+
+        cards.forEach((card, idx) => {
+            const position = idx + 1;
+            const heading = card.querySelector('.graph-order-title');
+            if (heading) {
+                heading.textContent = `Graph ${position} of ${total}`;
+            }
+
+            const upBtn = card.querySelector('.move-up-btn');
+            const downBtn = card.querySelector('.move-down-btn');
+            if (upBtn) {
+                upBtn.disabled = isFormDisabled || idx === 0;
+                upBtn.setAttribute('aria-label', `Move Graph ${position} up`);
+            }
+            if (downBtn) {
+                downBtn.disabled = isFormDisabled || idx === total - 1;
+                downBtn.setAttribute('aria-label', `Move Graph ${position} down`);
+            }
+
+            const removeBtn = card.querySelector('.remove-graph-btn');
+            if (removeBtn) {
+                removeBtn.disabled = isFormDisabled;
+                removeBtn.setAttribute('aria-label', `Remove Graph ${position}`);
+            }
+        });
+    }
+
+    function moveGraphUp(card) {
+        if (isSaving || isFormDisabled) return;
+        const prev = card.previousElementSibling;
+        if (!prev || !prev.classList.contains('graph-item')) {
+            return;
+        }
+        graphsContainerEl.insertBefore(card, prev);
+        updateGraphHeaders();
+        const upBtn = card.querySelector('.move-up-btn');
+        const downBtn = card.querySelector('.move-down-btn');
+        if (upBtn && !upBtn.disabled) {
+            upBtn.focus();
+        } else if (downBtn && !downBtn.disabled) {
+            downBtn.focus();
+        }
+    }
+
+    function moveGraphDown(card) {
+        if (isSaving || isFormDisabled) return;
+        const next = card.nextElementSibling;
+        if (!next || !next.classList.contains('graph-item')) {
+            return;
+        }
+        graphsContainerEl.insertBefore(next, card);
+        updateGraphHeaders();
+        const downBtn = card.querySelector('.move-down-btn');
+        const upBtn = card.querySelector('.move-up-btn');
+        if (downBtn && !downBtn.disabled) {
+            downBtn.focus();
+        } else if (upBtn && !upBtn.disabled) {
+            upBtn.focus();
+        }
+    }
+
+    function removeGraph(card) {
+        if (isSaving || isFormDisabled) return;
+        card.remove();
+        updateGraphHeaders();
+    }
+
+    function buildTargetPickerHTML(uid, selectedTargetIds) {
+        if (allTargets.length === 0) {
+            return `
+                <div class="border rounded p-3 text-center bg-body-tertiary">
+                    <p class="text-body-secondary mb-2">No targets configured yet.</p>
+                    <a href="/" class="btn btn-sm btn-outline-primary">Add a target</a>
+                </div>
             `;
         }
 
-        div.innerHTML = `
-            <h3>
-                <span>Graph #${graphCount}</span>
-                <button type="button" class="remove-btn" onclick="removeGraph(this)">Remove</button>
-            </h3>
-            <div class="form-group">
-                <label>Graph Title:</label>
-                <input type="text" class="graph-title" placeholder="Graph Title" required>
+        const selectedSet = new Set((selectedTargetIds || []).map(Number));
+        const optionsHtml = allTargets.map((t) => {
+            const targetId = Number(t.ID);
+            const checkedAttr = selectedSet.has(targetId) ? ' checked' : '';
+            const inputId = `graph-target-${uid}-${targetId}`;
+            const searchText = `${t.Name || ''} ${t.ProbeType || ''} ${t.Address || ''}`.toLowerCase();
+            const addressHtml = t.Address
+                ? `<span class="text-body-secondary small font-monospace">&mdash; ${VaporTrail.escapeHTML(t.Address)}</span>`
+                : '';
+
+            return `
+                <label class="vt-target-option d-flex align-items-center gap-2 rounded px-2 py-1 mb-0" for="${inputId}" data-search-text="${VaporTrail.escapeHTML(searchText)}">
+                    <input class="form-check-input mt-0 flex-shrink-0 target-checkbox" type="checkbox" value="${targetId}" id="${inputId}"${checkedAttr}>
+                    <span class="d-flex flex-wrap align-items-center gap-1 flex-grow-1">
+                        <span class="fw-medium">${VaporTrail.escapeHTML(t.Name)}</span>
+                        <span class="badge text-bg-secondary">${VaporTrail.escapeHTML(t.ProbeType)}</span>
+                        ${addressHtml}
+                    </span>
+                </label>
+            `;
+        }).join('');
+
+        return `
+            <div class="d-flex flex-wrap gap-2 mb-2 align-items-center">
+                <label for="graph-filter-${uid}" class="visually-hidden">Filter targets</label>
+                <input type="search" id="graph-filter-${uid}" class="form-control form-control-sm flex-grow-1 target-filter-input" style="min-width: 180px;" placeholder="Filter targets..." autocomplete="off">
+                <div class="btn-group btn-group-sm" role="group" aria-label="Target selection actions">
+                    <button type="button" class="btn btn-outline-secondary select-all-targets-btn">Select All</button>
+                    <button type="button" class="btn btn-outline-secondary clear-targets-btn">Clear</button>
+                </div>
             </div>
-            <div class="form-group">
-                <label>Targets:</label>
-                <div class="target-checkboxes">
-                    ${targetCheckboxes}
+            <div class="target-checkboxes border rounded bg-body p-2 vt-target-list" role="group" aria-labelledby="graph-targets-label-${uid}">
+                ${optionsHtml}
+                <div class="text-body-secondary small text-center py-2 target-filter-empty" hidden>
+                    No targets match your filter.
                 </div>
             </div>
         `;
-        div.querySelector('.graph-title').value = title;
-
-        container.appendChild(div);
     }
 
-    function removeGraph(btn) {
-        const graphItem = btn.closest('.graph-item');
-        graphItem.remove();
-    }
+    function addGraph(title = '', selectedTargetIds = [], graphId = null, options = {}) {
+        graphSeq++;
+        const uid = graphSeq;
+        const titleInputId = `graph-title-${uid}`;
+        const targetsLabelId = `graph-targets-label-${uid}`;
 
-    async function saveDashboard() {
-        const name = document.getElementById('dashboard-name').value.trim();
-        if (!name) {
-            alert('Please enter a dashboard name');
-            return;
-        }
+        const card = document.createElement('div');
+        card.className = 'card mb-3 graph-item';
+        card.dataset.graphId = graphId !== null && graphId !== undefined ? String(graphId) : '';
+        card.dataset.graphUid = String(uid);
 
-        const graphItems = document.querySelectorAll('.graph-item');
-        if (graphItems.length === 0) {
-            alert('Please add at least one graph');
-            return;
-        }
+        card.innerHTML = `
+            <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <h3 class="h6 mb-0 graph-order-title">Graph 1 of 1</h3>
+                <div class="btn-group btn-group-sm" role="group" aria-label="Graph ordering and removal">
+                    <button type="button" class="btn btn-outline-secondary btn-sm move-up-btn">Move Up</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm move-down-btn">Move Down</button>
+                    <button type="button" class="btn btn-outline-danger btn-sm remove-graph-btn">Remove</button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="mb-3">
+                    <label for="${titleInputId}" class="form-label fw-medium">
+                        Graph Title <span class="text-danger" aria-hidden="true">*</span>
+                    </label>
+                    <input type="text" id="${titleInputId}" class="form-control graph-title" placeholder="e.g., Core DNS &amp; Gateway Latency" autocomplete="off" required>
+                </div>
+                <div>
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                        <span id="${targetsLabelId}" class="form-label fw-medium mb-0">
+                            Targets <span class="text-danger" aria-hidden="true">*</span>
+                        </span>
+                        <span class="badge rounded-pill text-bg-secondary target-selected-count" aria-live="polite">0 selected</span>
+                    </div>
+                    ${buildTargetPickerHTML(uid, selectedTargetIds)}
+                </div>
+            </div>
+        `;
 
-        // Collect graph data
-        const graphs = [];
-        for (let i = 0; i < graphItems.length; i++) {
-            const item = graphItems[i];
-            const title = item.querySelector('.graph-title').value.trim();
-            if (!title) {
-                alert('Please enter a title for all graphs');
-                return;
-            }
+        const titleInput = card.querySelector('.graph-title');
+        titleInput.value = title;
+        titleInput.addEventListener('input', () => {
+            titleInput.classList.remove('is-invalid');
+        });
 
-            const checkboxes = item.querySelectorAll('.target-checkboxes input:checked');
-            const targetIds = Array.from(checkboxes).map(cb => parseInt(cb.value));
+        card.querySelector('.move-up-btn').addEventListener('click', () => moveGraphUp(card));
+        card.querySelector('.move-down-btn').addEventListener('click', () => moveGraphDown(card));
+        card.querySelector('.remove-graph-btn').addEventListener('click', () => removeGraph(card));
 
-            if (targetIds.length === 0) {
-                alert('Please select at least one target for each graph');
-                return;
-            }
-
-            graphs.push({
-                title: title,
-                position: i,
-                targetIds: targetIds,
-                existingId: item.dataset.graphId ? parseInt(item.dataset.graphId) : null
+        const filterInput = card.querySelector('.target-filter-input');
+        if (filterInput) {
+            filterInput.addEventListener('input', () => {
+                filterCardTargets(card, filterInput.value);
+            });
+            filterInput.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                }
             });
         }
 
-        try {
-            let dashboardId = editingDashboardId;
-
-            if (editingDashboardId) {
-                // Update existing dashboard
-                const isPublic = document.getElementById('is-public').checked;
-                const res = await fetch(`/api/dashboards/${editingDashboardId}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ Name: name, IsPublic: isPublic, PublicSlug: currentPublicSlug })
-                });
-                if (!res.ok) {
-                    throw new Error(await res.text() || `Failed to update dashboard (${res.status})`);
-                }
-                const updated = await res.json();
-                currentPublicSlug = updated.PublicSlug || '';
-                updatePublicUrlDisplay();
-            } else {
-                // Create new dashboard
-                const isPublic = document.getElementById('is-public').checked;
-                const res = await fetch('/api/dashboards', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ Name: name, IsPublic: isPublic })
-                });
-                if (!res.ok) {
-                    throw new Error(await res.text() || `Failed to create dashboard (${res.status})`);
-                }
-                const dashboard = await res.json();
-                dashboardId = dashboard.ID;
-                currentPublicSlug = dashboard.PublicSlug || '';
-                updatePublicUrlDisplay();
-            }
-
-            // Delete existing graphs if editing (simpler than tracking changes)
-            if (editingDashboardId) {
-                const graphsRes = await fetch(`/api/dashboards/${dashboardId}/graphs`);
-                if (!graphsRes.ok) {
-                    throw new Error(await graphsRes.text() || `Failed to load existing graphs (${graphsRes.status})`);
-                }
-                const existingGraphs = await graphsRes.json() || [];
-                for (const g of existingGraphs) {
-                    const delRes = await fetch(`/api/dashboards/${dashboardId}/graphs/${g.ID}`, { method: 'DELETE' });
-                    if (!delRes.ok) {
-                        throw new Error(await delRes.text() || `Failed to delete existing graph (${delRes.status})`);
+        const selectAllBtn = card.querySelector('.select-all-targets-btn');
+        if (selectAllBtn) {
+            selectAllBtn.addEventListener('click', () => {
+                const visibleOptions = card.querySelectorAll('.vt-target-option:not([hidden]):not(.d-none)');
+                for (const opt of visibleOptions) {
+                    const cb = opt.querySelector('.target-checkbox');
+                    if (cb) {
+                        cb.checked = true;
                     }
                 }
-            }
+                updateSelectedCount(card);
+            });
+        }
 
-            // Create all graphs
-            for (const g of graphs) {
-                const graphRes = await fetch(`/api/dashboards/${dashboardId}/graphs`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(g)
-                });
-                if (!graphRes.ok) {
-                    throw new Error(await graphRes.text() || `Failed to create graph (${graphRes.status})`);
+        const clearBtn = card.querySelector('.clear-targets-btn');
+        if (clearBtn) {
+            clearBtn.addEventListener('click', () => {
+                const checkboxes = card.querySelectorAll('.target-checkbox');
+                for (const cb of checkboxes) {
+                    cb.checked = false;
                 }
-            }
+                updateSelectedCount(card);
+            });
+        }
 
-            alert('Dashboard saved successfully!');
-            window.location.href = '/dashboards/view?id=' + dashboardId;
-        } catch (err) {
-            alert('Error saving dashboard: ' + err.message);
+        const checkboxesContainer = card.querySelector('.target-checkboxes');
+        if (checkboxesContainer) {
+            checkboxesContainer.addEventListener('change', (event) => {
+                if (event.target && event.target.classList.contains('target-checkbox')) {
+                    updateSelectedCount(card);
+                }
+            });
+        }
+
+        graphsContainerEl.appendChild(card);
+        updateSelectedCount(card);
+        updateGraphHeaders();
+
+        if (options && options.focusTitle) {
+            titleInput.focus();
         }
     }
 
-    function togglePublicSection() {
-        const isPublic = document.getElementById('is-public').checked;
-        const section = document.getElementById('public-url-section');
-        section.style.display = isPublic ? 'block' : 'none';
-
-        if (isPublic) {
-            updatePublicUrlDisplay();
+    async function copyPublicUrl() {
+        if (!currentPublicSlug) {
+            return;
         }
-    }
-
-    function updatePublicUrlDisplay() {
-        const urlInput = document.getElementById('public-url');
-        if (currentPublicSlug) {
-            urlInput.value = window.location.origin + '/public/' + currentPublicSlug;
-        } else {
-            urlInput.value = '(URL will be generated when saved)';
+        const url = window.location.origin + '/public/' + currentPublicSlug;
+        const copied = await VaporTrailUI.copyToClipboard(url, copyPublicUrlBtn);
+        if (!copied) {
+            VaporTrailUI.showInlineAlert('#form-alert', 'Unable to copy public URL to clipboard. Please copy it manually.', {
+                variant: 'warning'
+            });
         }
-    }
-
-    function copyPublicUrl() {
-        const urlInput = document.getElementById('public-url');
-        urlInput.select();
-        document.execCommand('copy');
-        alert('URL copied to clipboard!');
     }
 
     async function regenerateSlug() {
-        if (!editingDashboardId) {
-            alert('Please save the dashboard first to generate a public URL.');
+        if (!editingDashboardId || !savedIsPublic || !currentPublicSlug || isFormDisabled || isSaving) {
             return;
         }
 
-        // Only show warning if there's an existing slug that will be invalidated
-        if (currentPublicSlug && !confirm('Are you sure? The old URL will stop working immediately.')) {
+        const confirmed = await VaporTrailUI.confirmAction({
+            title: 'Regenerate Public URL',
+            message: 'Generate a new public URL for this dashboard?',
+            details: 'The current link will stop working immediately and anyone visiting it will receive a 404.',
+            confirmLabel: 'Regenerate URL',
+            cancelLabel: 'Cancel',
+            confirmVariant: 'danger'
+        });
+        if (!confirmed) {
             return;
         }
+
+        const origLabel = regenerateSlugBtn.textContent;
+        regenerateSlugBtn.disabled = true;
+        regenerateSlugBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>Regenerating...';
+        VaporTrailUI.clearInlineAlert('#form-alert');
 
         try {
             const res = await fetch(`/api/dashboards/${editingDashboardId}/regenerate-slug`, {
                 method: 'POST'
             });
             if (!res.ok) {
-                throw new Error(await res.text() || `Failed to regenerate URL (${res.status})`);
+                throw new Error(await readErrorMessage(res, `Failed to regenerate URL (${res.status})`));
             }
             const data = await res.json();
             currentPublicSlug = data.slug || '';
-            updatePublicUrlDisplay();
             if (currentPublicSlug) {
-                alert('New URL generated!');
+                VaporTrailUI.showToast('New public URL generated.', { variant: 'success' });
             }
         } catch (err) {
-            alert('Error regenerating URL: ' + err.message);
+            VaporTrailUI.showInlineAlert('#form-alert', 'Error regenerating URL: ' + err.message, {
+                variant: 'danger'
+            });
+        } finally {
+            regenerateSlugBtn.textContent = origLabel;
+            updatePublicSharingUI();
+        }
+    }
+
+    async function saveDashboard() {
+        if (isSaving || isFormDisabled) {
+            return;
+        }
+
+        VaporTrailUI.clearInlineAlert('#form-alert');
+        nameInputEl.classList.remove('is-invalid');
+        for (const el of graphsContainerEl.querySelectorAll('.graph-title.is-invalid')) {
+            el.classList.remove('is-invalid');
+        }
+
+        const name = nameInputEl.value.trim();
+        if (!name) {
+            VaporTrailUI.showInlineAlert('#form-alert', 'Please enter a dashboard name.', { variant: 'danger' });
+            nameInputEl.classList.add('is-invalid');
+            nameInputEl.focus();
+            return;
+        }
+
+        const graphItems = Array.from(graphsContainerEl.querySelectorAll('.graph-item'));
+        if (graphItems.length === 0) {
+            VaporTrailUI.showInlineAlert('#form-alert', 'Please add at least one graph to the dashboard.', { variant: 'danger' });
+            addGraphBtn.focus();
+            return;
+        }
+
+        const graphs = [];
+        for (let i = 0; i < graphItems.length; i++) {
+            const item = graphItems[i];
+            const graphNum = i + 1;
+            const titleInput = item.querySelector('.graph-title');
+            const title = titleInput.value.trim();
+            if (!title) {
+                VaporTrailUI.showInlineAlert('#form-alert', `Please enter a title for Graph ${graphNum}.`, { variant: 'danger' });
+                titleInput.classList.add('is-invalid');
+                titleInput.focus();
+                return;
+            }
+
+            const checkedBoxes = item.querySelectorAll('.target-checkbox:checked');
+            const targetIds = Array.from(checkedBoxes)
+                .map((cb) => Number.parseInt(cb.value, 10))
+                .filter(Number.isFinite);
+
+            if (targetIds.length === 0) {
+                if (allTargets.length === 0) {
+                    VaporTrailUI.showInlineAlert('#form-alert', 'No targets are configured yet. Add at least one target before saving a dashboard.', {
+                        variant: 'danger'
+                    });
+                    const addTargetLink = item.querySelector('a[href="/"]');
+                    if (addTargetLink) {
+                        addTargetLink.focus();
+                    }
+                } else {
+                    VaporTrailUI.showInlineAlert('#form-alert', `Please select at least one target for Graph ${graphNum} ("${title}").`, {
+                        variant: 'danger'
+                    });
+                    const focusEl = item.querySelector('.target-filter-input') || item.querySelector('.target-checkbox');
+                    if (focusEl) {
+                        focusEl.focus();
+                    }
+                }
+                return;
+            }
+
+            const parsedExistingId = item.dataset.graphId ? Number.parseInt(item.dataset.graphId, 10) : null;
+            graphs.push({
+                title,
+                position: i,
+                targetIds,
+                existingId: Number.isFinite(parsedExistingId) ? parsedExistingId : null,
+                cardEl: item
+            });
+        }
+
+        setSavingState(true);
+
+        try {
+            let dashboardId = editingDashboardId;
+            const isPublic = isPublicEl.checked;
+
+            if (editingDashboardId) {
+                const res = await fetch(`/api/dashboards/${editingDashboardId}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ Name: name, IsPublic: isPublic })
+                });
+                if (!res.ok) {
+                    const errMsg = await readErrorMessage(res, `Failed to update dashboard (${res.status})`);
+                    const err = new Error(errMsg);
+                    err.status = res.status;
+                    throw err;
+                }
+                const updated = await res.json();
+                savedIsPublic = Boolean(updated.IsPublic);
+                currentPublicSlug = updated.PublicSlug || '';
+                updatePublicSharingUI();
+            } else {
+                const res = await fetch('/api/dashboards', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ Name: name, IsPublic: isPublic })
+                });
+                if (!res.ok) {
+                    const errMsg = await readErrorMessage(res, `Failed to create dashboard (${res.status})`);
+                    const err = new Error(errMsg);
+                    err.status = res.status;
+                    throw err;
+                }
+                const created = await res.json();
+                dashboardId = created.ID;
+                editingDashboardId = dashboardId;
+                savedIsPublic = Boolean(created.IsPublic);
+                currentPublicSlug = created.PublicSlug || '';
+                setEditHeader(dashboardId);
+                updatePublicSharingUI();
+                try {
+                    window.history.replaceState(null, '', '/dashboards/create?id=' + encodeURIComponent(String(dashboardId)));
+                } catch (_) {
+                    // Ignore history errors in restricted contexts
+                }
+            }
+
+            // Non-destructive graph synchronization:
+            // 1. Update existing graphs in place with PUT and create new graphs with POST.
+            // 2. Delete removed graphs ONLY after every update and create has succeeded.
+            const retainedIds = new Set();
+
+            for (const g of graphs) {
+                const payload = {
+                    title: g.title,
+                    position: g.position,
+                    targetIds: g.targetIds
+                };
+
+                if (g.existingId !== null) {
+                    const updateRes = await fetch(`/api/dashboards/${dashboardId}/graphs/${g.existingId}`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    if (!updateRes.ok) {
+                        throw new Error(await readErrorMessage(updateRes, `Failed to update graph "${g.title}" (${updateRes.status})`));
+                    }
+                    retainedIds.add(g.existingId);
+                } else {
+                    const createRes = await fetch(`/api/dashboards/${dashboardId}/graphs`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    if (!createRes.ok) {
+                        throw new Error(await readErrorMessage(createRes, `Failed to create graph "${g.title}" (${createRes.status})`));
+                    }
+                    const createdGraph = await createRes.json();
+                    if (createdGraph && createdGraph.ID !== undefined && createdGraph.ID !== null) {
+                        const newId = Number(createdGraph.ID);
+                        if (Number.isFinite(newId)) {
+                            g.cardEl.dataset.graphId = String(newId);
+                            retainedIds.add(newId);
+                            if (!initialGraphIds.includes(newId)) {
+                                initialGraphIds.push(newId);
+                            }
+                        }
+                    }
+                }
+            }
+
+            const removedGraphIds = initialGraphIds.filter((id) => !retainedIds.has(id));
+            for (const delId of removedGraphIds) {
+                const delRes = await fetch(`/api/dashboards/${dashboardId}/graphs/${delId}`, {
+                    method: 'DELETE'
+                });
+                if (!delRes.ok && delRes.status !== 404) {
+                    throw new Error(await readErrorMessage(delRes, `Failed to remove deleted graph (${delRes.status})`));
+                }
+                initialGraphIds = initialGraphIds.filter((id) => id !== delId);
+            }
+
+            window.location.href = '/dashboards/view?id=' + encodeURIComponent(String(dashboardId));
+        } catch (err) {
+            setSavingState(false);
+            VaporTrailUI.showInlineAlert('#form-alert', err.message || 'An unexpected error occurred while saving the dashboard.', {
+                variant: 'danger'
+            });
+            if (err && err.status === 409) {
+                nameInputEl.classList.add('is-invalid');
+                nameInputEl.focus();
+            }
+        }
+    }
+
+    async function loadDashboard(id) {
+        setEditHeader(id);
+
+        const dashRes = await fetch('/api/dashboards');
+        if (!dashRes.ok) {
+            throw new Error(await readErrorMessage(dashRes, `Failed to load dashboards (${dashRes.status})`));
+        }
+        const dashboards = (await dashRes.json()) || [];
+        const dashboard = dashboards.find((d) => Number(d.ID) === id);
+
+        if (!dashboard) {
+            showNotFound(`Dashboard #${id} was not found. It may have been deleted or the URL may be incorrect.`);
+            return false;
+        }
+
+        editingDashboardId = id;
+        nameInputEl.value = dashboard.Name || '';
+        savedIsPublic = Boolean(dashboard.IsPublic);
+        currentPublicSlug = dashboard.PublicSlug || '';
+        isPublicEl.checked = savedIsPublic;
+        updatePublicSharingUI();
+
+        const graphsRes = await fetch(`/api/dashboards/${id}/graphs`);
+        if (!graphsRes.ok) {
+            throw new Error(await readErrorMessage(graphsRes, `Failed to load dashboard graphs (${graphsRes.status})`));
+        }
+        const graphs = (await graphsRes.json()) || [];
+
+        initialGraphIds = graphs.map((g) => Number(g.ID)).filter(Number.isFinite);
+
+        for (const graph of graphs) {
+            addGraph(graph.Title || '', graph.TargetIDs || [], graph.ID);
+        }
+
+        if (graphs.length === 0) {
+            addGraph();
+        }
+
+        return true;
+    }
+
+    async function init() {
+        nameInputEl.addEventListener('input', () => {
+            nameInputEl.classList.remove('is-invalid');
+        });
+        isPublicEl.addEventListener('change', updatePublicSharingUI);
+        copyPublicUrlBtn.addEventListener('click', copyPublicUrl);
+        regenerateSlugBtn.addEventListener('click', regenerateSlug);
+        addGraphBtn.addEventListener('click', () => addGraph('', [], null, { focusTitle: true }));
+        emptyAddGraphBtn.addEventListener('click', () => addGraph('', [], null, { focusTitle: true }));
+        formEl.addEventListener('submit', (event) => {
+            event.preventDefault();
+            saveDashboard();
+        });
+
+        try {
+            const targetsRes = await fetch('/api/targets');
+            if (!targetsRes.ok) {
+                throw new Error(await readErrorMessage(targetsRes, `Failed to load targets (${targetsRes.status})`));
+            }
+            allTargets = (await targetsRes.json()) || [];
+
+            const params = new URLSearchParams(window.location.search);
+            const rawId = params.get('id');
+
+            if (rawId !== null && rawId.trim() !== '') {
+                const trimmedId = rawId.trim();
+                const dashboardId = Number.parseInt(trimmedId, 10);
+                if (!/^\d+$/.test(trimmedId) || !Number.isSafeInteger(dashboardId) || dashboardId <= 0) {
+                    setEditHeader(null);
+                    showNotFound('The dashboard ID in the URL is not valid.');
+                    return;
+                }
+
+                const loaded = await loadDashboard(dashboardId);
+                if (!loaded) {
+                    return;
+                }
+            } else {
+                updatePublicSharingUI();
+                addGraph();
+            }
+
+            loadingStateEl.hidden = true;
+            formEl.hidden = false;
+            setFormDisabled(false);
+        } catch (err) {
+            loadingStateEl.hidden = true;
+            formEl.hidden = false;
+            setFormDisabled(true);
+            VaporTrailUI.showInlineAlert('#form-alert', err.message || 'Failed to load dashboard builder data.', {
+                variant: 'danger',
+                dismissible: false
+            });
         }
     }
 
     init();
+})();
 </script>
 
 {{template "footer" .}}

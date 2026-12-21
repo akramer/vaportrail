@@ -948,6 +948,17 @@ func (s *Server) handleGetDashboards(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(dashboards)
 }
 
+func isDuplicateDashboardNameError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if !strings.Contains(msg, "unique constraint failed") {
+		return false
+	}
+	return strings.Contains(msg, "dashboards.name") || !strings.Contains(msg, "public_slug")
+}
+
 func (s *Server) handleCreateDashboard(w http.ResponseWriter, r *http.Request) {
 	var dash db.Dashboard
 	if err := json.NewDecoder(r.Body).Decode(&dash); err != nil {
@@ -965,6 +976,10 @@ func (s *Server) handleCreateDashboard(w http.ResponseWriter, r *http.Request) {
 
 	id, err := s.db.AddDashboard(&dash)
 	if err != nil {
+		if isDuplicateDashboardNameError(err) {
+			http.Error(w, "A dashboard with that name already exists.", http.StatusConflict)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -1019,6 +1034,10 @@ func (s *Server) handleUpdateDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.db.UpdateDashboard(&dash); err != nil {
+		if isDuplicateDashboardNameError(err) {
+			http.Error(w, "A dashboard with that name already exists.", http.StatusConflict)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
