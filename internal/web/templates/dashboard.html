@@ -1,109 +1,130 @@
 {{template "header" .}}
 
-<div style="display: flex; justify-content: space-between; align-items: center;">
-    <h1>Dashboard</h1>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+    <div class="d-flex align-items-center gap-2">
+        <h1 class="h2 mb-0">Targets</h1>
+        <span id="target-count-badge" class="badge text-bg-secondary rounded-pill" aria-live="polite">0</span>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1 flex-md-grow-0 justify-content-md-end">
+        <div class="flex-grow-1 flex-md-grow-0" style="min-width: 220px; max-width: 340px;">
+            <label for="target-search" class="visually-hidden">Filter targets</label>
+            <input type="search" id="target-search" class="form-control" placeholder="Filter by name, address, or type..." autocomplete="off">
+        </div>
+        <button type="button" id="add-target-btn" class="btn btn-primary text-nowrap">+ Add Target</button>
+    </div>
 </div>
-<div style="margin-bottom: 20px; display: flex; align-items: center; gap: 10px;">
-    <button onclick="showAddTarget()">Add Target</button>
 
-    <span>Graph Mode: </span>
-    <select id="graph-mode" onchange="changeGraphMode(this.value)">
-        <option value="heatmap">Heatmap</option>
-        <option value="line">Line Chart</option>
-    </select>
+<div id="targets-toolbar"></div>
+<div id="targets-page-alert" class="mb-3" hidden></div>
 
-    <span style="margin-left: 20px;">Start:</span>
-    <input type="datetime-local" id="start-time" step="1">
-
-    <span>End:</span>
-    <input type="datetime-local" id="end-time" step="1">
-
-    <button onclick="updateTimeRange()">Update</button>
-    <button onclick="resetTimeRange()">Reset (Last 1h)</button>
+<div id="targets" aria-live="polite">
+    <div class="card text-center py-5 text-body-secondary">
+        <div class="card-body">
+            <div class="spinner-border spinner-border-sm text-primary me-2" role="status" aria-hidden="true"></div>
+            <span>Loading targets...</span>
+        </div>
+    </div>
 </div>
-<div id="targets">Loading...</div>
 
-<div id="add-target-modal"
-    style="display:none; position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); background:white; padding:20px; border:1px solid black; z-index:1000;">
-    <h2 id="modal-title">Add Target</h2>
-    <form id="target-form" onsubmit="submitTarget(event)">
-        <input type="hidden" name="id" id="target-id">
-        <div>
-            <label>Name:</label><br>
-            <input type="text" name="name" id="name" required>
-        </div>
-        <div>
-            <label>Address:</label><br>
-            <input type="text" name="address" id="address" required>
-        </div>
-        <div>
-            <label>Probe Type:</label><br>
-            <select name="type" id="probe-type">
-                <option value="ping">Ping</option>
-                <option value="http">HTTP</option>
-                <option value="dns">DNS</option>
-            </select>
-        </div>
-        <div>
-            <label>Probe Interval (s):</label><br>
-            <input type="number" name="interval" id="probe-interval" value="1.0" min="0.1" step="0.1">
-        </div>
+<div id="targets-filter-empty" class="card text-center py-4 px-3 mb-3" hidden>
+    <div class="card-body">
+        <h2 class="h5 mb-2">No matching targets</h2>
+        <p id="targets-filter-empty-msg" class="text-body-secondary mb-3">No targets match your current filter.</p>
+        <button type="button" id="clear-target-search-btn" class="btn btn-outline-secondary btn-sm">Clear Filter</button>
+    </div>
+</div>
 
-        <div class="form-group">
-            <label for="timeout">Timeout (s):</label>
-            <input type="number" id="timeout" name="timeout" step="any" min="0.001" value="5.0">
-        </div>
-
-        <details id="retention-config-section">
-            <summary style="cursor: pointer; font-weight: bold; margin-bottom: 10px;">Retention & Rollup Configuration
-            </summary>
-            <div style="padding: 10px; background: #f9f9f9; border: 1px solid #ddd; border-radius: 4px;">
-                <table id="retention-tiers-table" style="width: 100%; border-collapse: collapse;">
-                    <thead>
-                        <tr>
-                            <th style="text-align: left; padding: 5px;">Window (seconds)</th>
-                            <th style="text-align: left; padding: 5px;">Retention</th>
-                            <th style="text-align: left; padding: 5px;"></th>
-                        </tr>
-                    </thead>
-                    <tbody id="retention-tiers-body">
-                        <!-- Rows will be dynamically populated -->
-                    </tbody>
-                </table>
-                <button type="button" onclick="addRetentionTier()" style="margin-top: 10px;">+ Add Tier</button>
+<div class="modal fade" id="target-modal" tabindex="-1" aria-labelledby="target-modal-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <form id="target-form" class="modal-content" novalidate>
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="target-modal-title">Add Target</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-        </details>
+            <div class="modal-body">
+                <div id="target-modal-error" class="mb-3" hidden></div>
+                <input type="hidden" name="id" id="target-id">
 
-        <button type="submit">Save</button>
-        <button type="button" onclick="document.getElementById('add-target-modal').style.display='none'">Cancel</button>
-    </form>
+                <div class="row g-3 mb-3">
+                    <div class="col-md-7">
+                        <label for="name" class="form-label">Name</label>
+                        <input type="text" class="form-control" name="name" id="name" required placeholder="e.g. Cloudflare DNS">
+                    </div>
+                    <div class="col-md-5">
+                        <label for="probe-type" class="form-label">Probe Type</label>
+                        <select class="form-select" name="type" id="probe-type">
+                            <option value="ping">Ping (ICMP)</option>
+                            <option value="http">HTTP (GET)</option>
+                            <option value="dns">DNS (UDP)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label for="address" class="form-label">Address</label>
+                    <input type="text" class="form-control" name="address" id="address" required placeholder="e.g. 8.8.8.8 or google.com" aria-describedby="address-help">
+                    <div id="address-help" class="form-text">Hostname or IP address to ICMP ping (must not start with '-').</div>
+                </div>
+
+                <div class="row g-3 mb-3">
+                    <div class="col-sm-6">
+                        <label for="probe-interval" class="form-label">Probe Interval (s)</label>
+                        <input type="number" class="form-control" name="interval" id="probe-interval" value="1" min="0.001" max="86400" step="any" required aria-describedby="probe-interval-help">
+                        <div id="probe-interval-help" class="form-text">Time between probes (0.001s to 86400s).</div>
+                    </div>
+                    <div class="col-sm-6">
+                        <label for="timeout" class="form-label">Timeout (s)</label>
+                        <input type="number" class="form-control" name="timeout" id="timeout" value="5" min="0.001" max="86400" step="any" required aria-describedby="timeout-help">
+                        <div id="timeout-help" class="form-text">Max wait per probe before timeout (0.001s to 86400s).</div>
+                    </div>
+                </div>
+
+                <details id="retention-config-section" class="border rounded p-3 bg-body-tertiary">
+                    <summary class="fw-semibold user-select-none" style="cursor: pointer;">Retention &amp; Rollup Configuration</summary>
+                    <div class="mt-3">
+                        <p class="small text-body-secondary mb-2">
+                            Each aggregated window must be an exact multiple of the next smaller window (e.g. 60s &rarr; 300s &rarr; 3600s &rarr; 86400s). At least one aggregated window (&gt; 0) is required.
+                        </p>
+                        <div id="retention-removal-warning" class="alert alert-warning py-2 px-3 small mb-2" role="alert" hidden></div>
+                        <div class="table-responsive">
+                            <table id="retention-tiers-table" class="table table-sm align-middle mb-2">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Window (seconds)</th>
+                                        <th scope="col">Retention</th>
+                                        <th scope="col" class="text-end"><span class="visually-hidden">Actions</span></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="retention-tiers-body">
+                                    <!-- Rows dynamically populated -->
+                                </tbody>
+                            </table>
+                        </div>
+                        <button type="button" id="add-retention-tier-btn" class="btn btn-outline-secondary btn-sm">+ Add Tier</button>
+                    </div>
+                </details>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" id="target-save-btn" class="btn btn-primary">Save Target</button>
+            </div>
+        </form>
+    </div>
 </div>
 
 <script>
-    let currentTargets = []; // Store targets globally for easy access
-    let currentGraphMode = 'heatmap';
+    (() => {
+        'use strict';
 
-    // Default retention policies for new targets
-    const defaultPolicies = [
-        { window: 0, retention: 604800 },         // Raw: 7 days
-        { window: 60, retention: 15768000 },      // 1m: 6 months
-        { window: 300, retention: 31536000 },     // 5m: 1 year
-        { window: 3600, retention: 315360000 },   // 1h: 10 years
-        { window: 86400, retention: 3153600000 }  // 1d: ~100 years
-    ];
+        const DEFAULT_POLICIES = Object.freeze([
+            { window: 0, retention: 604800 },         // Raw: 7 days
+            { window: 60, retention: 15768000 },      // 1m: 6 months
+            { window: 300, retention: 31536000 },     // 5m: 1 year
+            { window: 3600, retention: 315360000 },   // 1h: 10 years
+            { window: 86400, retention: 3153600000 }  // 1d: ~100 years
+        ]);
 
-    // Format seconds as human-readable string
-    function formatSeconds(seconds) {
-        if (seconds === 0) return 'Raw';
-        if (seconds < 60) return seconds + 's';
-        if (seconds < 3600) return (seconds / 60) + 'm';
-        if (seconds < 86400) return (seconds / 3600) + 'h';
-        return (seconds / 86400) + 'd';
-    }
-
-    // Create retention dropdown options
-    function createRetentionSelect(currentValue) {
-        const presets = [
+        const RETENTION_PRESETS = Object.freeze([
             { value: 86400, label: '1 day' },
             { value: 259200, label: '3 days' },
             { value: 604800, label: '1 week' },
@@ -115,329 +136,1150 @@
             { value: 157680000, label: '5 years' },
             { value: 315360000, label: '10 years' },
             { value: 3153600000, label: '100 years' }
-        ];
+        ]);
 
-        let html = '<select class="retention-select" onchange="handleRetentionSelectChange(this)">';
-        let found = false;
-        for (const p of presets) {
-            const selected = p.value === currentValue ? ' selected' : '';
-            if (p.value === currentValue) found = true;
-            html += `<option value="${p.value}"${selected}>${p.label}</option>`;
-        }
-        html += `<option value="custom"${!found ? ' selected' : ''}>Custom...</option>`;
-        html += '</select>';
-        html += `<input type="number" class="retention-custom" value="${!found ? currentValue : ''}" style="width: 80px; display: ${!found ? 'inline-block' : 'none'};" placeholder="seconds" min="1">`;
-        return html;
-    }
+        const STANDARD_TIER_CANDIDATES = Object.freeze([
+            60, 300, 600, 900, 1800, 3600, 21600, 86400, 604800
+        ]);
 
-    // Create window input (editable for non-raw tiers)
-    function createWindowInput(windowValue, isRaw) {
-        if (isRaw) {
-            return '<span>0 (Raw)</span><input type="hidden" class="window-input" value="0">';
-        }
-        return `<input type="number" class="window-input" value="${windowValue}" min="1" style="width: 80px;">`;
-    }
+        const MIN_DURATION_SEC = 0.001;
+        const MAX_DURATION_SEC = 86400;
+        const MAX_RETENTION_SEC = 9223372036;
 
-    // Add a new retention tier row
-    function addRetentionTierRow(window, retention) {
-        const tbody = document.getElementById('retention-tiers-body');
-        const isRaw = window === 0;
-        const row = document.createElement('tr');
-        row.innerHTML = `
-            <td style="padding: 5px;">${createWindowInput(window, isRaw)}</td>
-            <td style="padding: 5px;">${createRetentionSelect(retention)}</td>
-            <td style="padding: 5px;">
-                ${!isRaw ? '<button type="button" onclick="removeRetentionTier(this)" style="background: #ff4444; color: white; border: none; padding: 2px 8px; cursor: pointer;">×</button>' : ''}
-            </td>
-        `;
-        tbody.appendChild(row);
-    }
-
-    // Add a new custom tier
-    function addRetentionTier() {
-        // Default to a new tier with 600s (10m) window and 1 year retention
-        addRetentionTierRow(600, 31536000);
-    }
-
-    // Remove a tier
-    function removeRetentionTier(btn) {
-        const row = btn.closest('tr');
-        row.remove();
-    }
-
-    // Handle retention dropdown change
-    function handleRetentionSelectChange(select) {
-        const customInput = select.nextElementSibling;
-        if (select.value === 'custom') {
-            customInput.style.display = 'inline-block';
-            customInput.focus();
-        } else {
-            customInput.style.display = 'none';
-        }
-    }
-
-    // Build retention policies JSON from form
-    function buildRetentionPoliciesJSON() {
-        const rows = document.querySelectorAll('#retention-tiers-body tr');
-        const policies = [];
-        rows.forEach(row => {
-            const windowInput = row.querySelector('.window-input');
-            const retentionSelect = row.querySelector('.retention-select');
-            const retentionCustom = row.querySelector('.retention-custom');
-
-            const windowVal = parseInt(windowInput.value) || 0;
-            let retentionVal;
-            if (retentionSelect.value === 'custom') {
-                retentionVal = parseInt(retentionCustom.value) || 604800;
-            } else {
-                retentionVal = parseInt(retentionSelect.value);
+        const PROBE_GUIDANCE = Object.freeze({
+            ping: {
+                placeholder: 'e.g. 8.8.8.8 or google.com',
+                help: "Hostname or IP address to ICMP ping (must not start with '-')."
+            },
+            http: {
+                placeholder: 'e.g. https://example.com',
+                help: 'URL or hostname to HTTP GET (http:// is prepended if omitted).'
+            },
+            dns: {
+                placeholder: 'e.g. 1.1.1.1 or 8.8.8.8:53',
+                help: 'DNS server IP or host:port to query (sends a UDP DNS query for example.com to this server).'
             }
-
-            policies.push({ window: windowVal, retention: retentionVal });
         });
 
-        // Sort by window size
-        policies.sort((a, b) => a.window - b.window);
-        return JSON.stringify(policies);
-    }
+        let currentTargets = [];
+        let editingOriginalWindows = [];
+        let isSubmittingTarget = false;
 
-    // Parse retention policies JSON and populate form
-    function populateRetentionForm(policiesJSON) {
-        const tbody = document.getElementById('retention-tiers-body');
-        tbody.innerHTML = '';
+        const targetDataCache = new Map();
+        const targetHiddenLabels = new Map();
+        const chartRequestGuard = VaporTrailUI.createRequestGuard();
 
-        let policies = [];
-        try {
-            policies = JSON.parse(policiesJSON || '[]');
-        } catch (e) {
-            policies = [];
-        }
-
-        if (policies.length === 0) {
-            policies = defaultPolicies;
-        }
-
-        // Sort by window
-        policies.sort((a, b) => a.window - b.window);
-
-        policies.forEach(p => {
-            addRetentionTierRow(p.window, p.retention);
-        });
-    }
-
-    // Reset retention form to defaults
-    function resetRetentionForm() {
-        populateRetentionForm(JSON.stringify(defaultPolicies));
-    }
-
-    // Initialize time inputs
-    function initTimeInputs() {
-        // Check URL first
-        const urlParams = VaporTrail.getTimeParamsFromURL();
-        if (urlParams) {
-            setTimeInputs(urlParams.start, urlParams.end);
-            return;
-        }
-
-        const end = new Date();
-        const start = new Date(end.getTime() - 60 * 60 * 1000); // Last 1 hour
-        setTimeInputs(start, end);
-    }
-
-    function setTimeInputs(start, end) {
-        document.getElementById('start-time').value = VaporTrail.toLocalISO(start);
-        document.getElementById('end-time').value = VaporTrail.toLocalISO(end);
-    }
-
-    function getTimeRange() {
-        const startVal = document.getElementById('start-time').value;
-        const endVal = document.getElementById('end-time').value;
-
-        if (startVal && endVal) {
-            return { start: new Date(startVal), end: new Date(endVal) };
-        }
-        return null;
-    }
-
-    function updateTimeRange(explicitRange = null) {
-        const range = explicitRange || getTimeRange();
-        if (range) {
-            VaporTrail.updateURLTimeParams(range.start, range.end);
-        }
-        // Reload all charts with new time range
-        for (const t of currentTargets) {
-            loadChart(t.ID, 'chart-' + t.ID, range);
-        }
-    }
-
-    function resetTimeRange() {
-        const end = new Date();
-        const start = new Date(end.getTime() - 60 * 60 * 1000); // Last 1 hour
-        setTimeInputs(start, end);
-        updateTimeRange();
-    }
-
-    function changeGraphMode(mode) {
-        currentGraphMode = mode;
-        // Reload all charts
-        for (const t of currentTargets) {
-            const chartInstance = Chart.getChart('chart-' + t.ID);
-            if (chartInstance) {
-                chartInstance.destroy();
-            }
-            loadChart(t.ID, 'chart-' + t.ID);
-        }
-    }
-
-    async function submitTarget(e) {
-        e.preventDefault();
-        const id = document.getElementById('target-id').value;
-        const name = document.getElementById('name').value;
-        const address = document.getElementById('address').value;
-        const probeType = document.getElementById('probe-type').value;
-        const probeInterval = parseFloat(document.getElementById('probe-interval').value);
-        const timeout = parseFloat(document.getElementById('timeout').value);
-
-        const payload = {
-            Name: name,
-            Address: address,
-            ProbeType: probeType,
-            ProbeInterval: probeInterval,
-            Timeout: timeout,
-            RetentionPolicies: buildRetentionPoliciesJSON()
-        };
-
-        let res;
-        if (id) {
-            res = await fetch('/api/targets/' + id, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-        } else {
-            res = await fetch('/api/targets', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-        }
-
-        if (res.ok) {
-            document.getElementById('add-target-modal').style.display = 'none';
-            loadTargets();
-            e.target.reset();
-        } else {
-            alert("Failed to save target");
-        }
-    }
-
-    async function loadTargets() {
+        // DOM references
         const targetsDiv = document.getElementById('targets');
-        const res = await fetch('/api/targets');
-        if (!res.ok) {
-            targetsDiv.innerHTML = '<p>Failed to load targets.</p>';
-            return;
+        const targetCountBadge = document.getElementById('target-count-badge');
+        const targetSearchInput = document.getElementById('target-search');
+        const addTargetBtn = document.getElementById('add-target-btn');
+        const pageAlertEl = document.getElementById('targets-page-alert');
+        const filterEmptyEl = document.getElementById('targets-filter-empty');
+        const filterEmptyMsgEl = document.getElementById('targets-filter-empty-msg');
+        const clearSearchBtn = document.getElementById('clear-target-search-btn');
+        const toolbarContainer = document.getElementById('targets-toolbar');
+
+        const modalEl = document.getElementById('target-modal');
+        const modalTitleEl = document.getElementById('target-modal-title');
+        const modalErrorEl = document.getElementById('target-modal-error');
+        const targetForm = document.getElementById('target-form');
+        const targetIdInput = document.getElementById('target-id');
+        const nameInput = document.getElementById('name');
+        const addressInput = document.getElementById('address');
+        const addressHelpEl = document.getElementById('address-help');
+        const probeTypeSelect = document.getElementById('probe-type');
+        const probeIntervalInput = document.getElementById('probe-interval');
+        const timeoutInput = document.getElementById('timeout');
+        const retentionDetailsEl = document.getElementById('retention-config-section');
+        const retentionTiersBody = document.getElementById('retention-tiers-body');
+        const retentionWarningEl = document.getElementById('retention-removal-warning');
+        const addRetentionTierBtn = document.getElementById('add-retention-tier-btn');
+        const saveBtn = document.getElementById('target-save-btn');
+
+        function getTargetModal() {
+            if (!modalEl || typeof bootstrap === 'undefined' || !bootstrap.Modal) {
+                return null;
+            }
+            return bootstrap.Modal.getOrCreateInstance(modalEl);
         }
-        const targets = (await res.json()) || [];
-        currentTargets = targets; // Update global targets array
-        if (targets.length === 0) {
-            targetsDiv.innerHTML = '<p>No targets configured yet.</p>';
-            return;
+
+        function getProbeBadgeClass(probeType) {
+            switch (String(probeType || '').toLowerCase()) {
+                case 'ping':
+                    return 'bg-primary-subtle text-primary-emphasis border border-primary-subtle';
+                case 'http':
+                    return 'bg-success-subtle text-success-emphasis border border-success-subtle';
+                case 'dns':
+                    return 'bg-info-subtle text-info-emphasis border border-info-subtle';
+                default:
+                    return 'bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle';
+            }
         }
-        targetsDiv.innerHTML = targets.map(t => `
-                <div class="target-card">
-                    <h3>${VaporTrail.escapeHTML(t.Name)} (${VaporTrail.escapeHTML(t.ProbeType)})</h3>
-                    <p>Address: ${VaporTrail.escapeHTML(t.Address)}</p>
-                    <p>Interval: ${t.ProbeInterval}s / Timeout: ${t.Timeout || 5}s</p>
-                    <button onclick="window.location.href='/graph/${t.ID}'">View Details</button>
-                    <button onclick="editTarget(${t.ID})">Edit</button>
-                    <button style="background-color: #ff4444;" onclick="deleteTarget(${t.ID})">Delete</button>
-                    <div class="chart-container">
-                        <canvas id="chart-${t.ID}"></canvas>
-                    </div>
+
+        function updateProbeAddressGuidance() {
+            const type = probeTypeSelect ? probeTypeSelect.value : 'ping';
+            const guidance = PROBE_GUIDANCE[type] || PROBE_GUIDANCE.ping;
+            if (addressInput) {
+                addressInput.placeholder = guidance.placeholder;
+            }
+            if (addressHelpEl) {
+                addressHelpEl.textContent = guidance.help;
+            }
+        }
+
+        function formatWindowLabel(seconds) {
+            const n = Number(seconds);
+            if (!Number.isInteger(n) || n < 0) {
+                return 'Invalid';
+            }
+            return VaporTrail.formatDurationSeconds(n);
+        }
+
+        function updateTargetCountBadge(visibleCount, totalCount) {
+            if (!targetCountBadge) return;
+            const query = targetSearchInput ? targetSearchInput.value.trim() : '';
+            if (query && totalCount > 0) {
+                targetCountBadge.textContent = `${visibleCount} / ${totalCount}`;
+                targetCountBadge.setAttribute('aria-label', `Showing ${visibleCount} of ${totalCount} targets`);
+            } else {
+                targetCountBadge.textContent = String(totalCount);
+                targetCountBadge.setAttribute('aria-label', `${totalCount} ${totalCount === 1 ? 'target' : 'targets'}`);
+            }
+        }
+
+        function applyTargetFilter() {
+            const query = (targetSearchInput ? targetSearchInput.value : '').trim().toLowerCase();
+            if (currentTargets.length === 0) {
+                if (filterEmptyEl) filterEmptyEl.hidden = true;
+                updateTargetCountBadge(0, 0);
+                return;
+            }
+
+            let visibleCount = 0;
+            for (const target of currentTargets) {
+                const card = document.getElementById(`target-card-${target.ID}`);
+                if (!card) continue;
+                const matches = !query ||
+                    String(target.Name || '').toLowerCase().includes(query) ||
+                    String(target.Address || '').toLowerCase().includes(query) ||
+                    String(target.ProbeType || '').toLowerCase().includes(query);
+                const wasHidden = card.hidden;
+                card.hidden = !matches;
+                if (matches) {
+                    visibleCount++;
+                    if (wasHidden) {
+                        const chart = Chart.getChart(`chart-${target.ID}`);
+                        if (chart) {
+                            chart.resize();
+                        }
+                    }
+                }
+            }
+
+            if (filterEmptyEl) {
+                const showEmptyFilter = query.length > 0 && visibleCount === 0;
+                filterEmptyEl.hidden = !showEmptyFilter;
+                if (showEmptyFilter && filterEmptyMsgEl) {
+                    filterEmptyMsgEl.textContent = `No targets match "${targetSearchInput.value.trim()}".`;
+                }
+            }
+
+            updateTargetCountBadge(visibleCount, currentTargets.length);
+        }
+
+        // ============================================
+        // RETENTION TIERS FORM MANAGEMENT
+        // ============================================
+
+        function buildRetentionSelectHtml(currentValue, tierLabel) {
+            const safeLabel = VaporTrail.escapeHTML(tierLabel);
+            let found = false;
+            const optionsHtml = RETENTION_PRESETS.map((preset) => {
+                const isSelected = preset.value === currentValue;
+                if (isSelected) found = true;
+                return `<option value="${preset.value}"${isSelected ? ' selected' : ''}>${VaporTrail.escapeHTML(preset.label)}</option>`;
+            }).join('');
+
+            const customVal = !found && Number.isFinite(Number(currentValue)) && Number(currentValue) > 0
+                ? String(Math.round(Number(currentValue)))
+                : '';
+
+            return `
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <select class="form-select form-select-sm retention-select" style="width: auto; min-width: 120px;" aria-label="Retention duration for ${safeLabel} tier">
+                        ${optionsHtml}
+                        <option value="custom"${!found ? ' selected' : ''}>Custom...</option>
+                    </select>
+                    <input type="number" class="form-control form-control-sm retention-custom${!found ? '' : ' d-none'}" value="${VaporTrail.escapeHTML(customVal)}" style="width: 110px;" placeholder="seconds" min="1" step="1" aria-label="Custom retention duration in seconds for ${safeLabel} tier">
                 </div>
-            `).join('');
-
-        for (const t of targets) {
-            loadChart(t.ID, 'chart-' + t.ID);
-        }
-    }
-
-    function editTarget(id) {
-        const t = currentTargets.find(t => t.ID === id);
-        if (!t) return;
-
-        document.getElementById('modal-title').innerText = 'Edit Target';
-        document.getElementById('target-id').value = t.ID;
-        document.getElementById('name').value = t.Name;
-        document.getElementById('address').value = t.Address;
-        document.getElementById('probe-type').value = t.ProbeType;
-        document.getElementById('probe-interval').value = t.ProbeInterval;
-        document.getElementById('timeout').value = t.Timeout || 5.0;
-        populateRetentionForm(t.RetentionPolicies);
-
-        document.getElementById('add-target-modal').style.display = 'block';
-    }
-
-    function showAddTarget() {
-        document.getElementById('modal-title').innerText = 'Add Target';
-        document.getElementById('target-id').value = '';
-        document.getElementById('target-form').reset();
-        document.getElementById('timeout').value = 5.0;
-        resetRetentionForm();
-        document.getElementById('add-target-modal').style.display = 'block';
-    }
-
-    async function deleteTarget(id) {
-        if (!confirm("Are you sure you want to delete this target?")) return;
-        const res = await fetch('/api/targets/' + id, { method: 'DELETE' });
-        if (res.ok) {
-            loadTargets();
-        } else {
-            alert("Failed to delete target");
-        }
-    }
-
-    async function loadChart(id, canvasId, explicitRange = null) {
-        let start, end;
-        const userRange = explicitRange || getTimeRange();
-
-        if (userRange) {
-            start = userRange.start;
-            end = userRange.end;
-        } else {
-            end = new Date();
-            start = new Date(end.getTime() - 60 * 60 * 1000); // Last 1 hour
+            `;
         }
 
-        const url = '/api/results/' + id + '?start=' + start.toISOString() + '&end=' + end.toISOString();
-        const res = await fetch(url);
-        if (!res.ok) {
-            console.error('Failed to load chart data for target', id, res.status);
-            return;
+        function addRetentionTierRow(windowSec, retentionSec) {
+            if (!retentionTiersBody) return;
+            const isRaw = windowSec === 0;
+            const tierLabel = isRaw ? 'raw' : formatWindowLabel(windowSec);
+            const safeTierLabel = VaporTrail.escapeHTML(tierLabel);
+
+            const row = document.createElement('tr');
+            row.dataset.isRaw = isRaw ? 'true' : 'false';
+
+            const windowCellHtml = isRaw
+                ? `<span class="fw-medium">0</span> <span class="text-body-secondary small">(Raw)</span><input type="hidden" class="window-input" value="0">`
+                : `<div class="d-flex align-items-center gap-2">
+                       <input type="number" class="form-control form-control-sm window-input" value="${VaporTrail.escapeHTML(String(windowSec))}" min="1" step="1" style="width: 110px;" aria-label="Aggregation window in seconds">
+                       <span class="small text-body-secondary text-nowrap window-human-label">${safeTierLabel}</span>
+                   </div>`;
+
+            const actionCellHtml = isRaw
+                ? ''
+                : `<button type="button" class="btn btn-outline-danger btn-sm remove-tier-btn" aria-label="Remove ${safeTierLabel} rollup tier" title="Remove rollup tier">&times;</button>`;
+
+            row.innerHTML = `
+                <td>${windowCellHtml}</td>
+                <td>${buildRetentionSelectHtml(retentionSec, tierLabel)}</td>
+                <td class="text-end">${actionCellHtml}</td>
+            `;
+
+            retentionTiersBody.appendChild(row);
+            updateRetentionRemovalWarning();
         }
-        const data = (await res.json()) || [];
 
-        const canvas = document.getElementById(canvasId);
-        if (!canvas) return; // Canvas might be gone if target deleted
+        function getCurrentPositiveWindows() {
+            const windows = [];
+            if (!retentionTiersBody) return windows;
+            const rows = retentionTiersBody.querySelectorAll('tr');
+            rows.forEach((row) => {
+                if (row.dataset.isRaw === 'true') return;
+                const input = row.querySelector('.window-input');
+                if (!input) return;
+                const raw = input.value.trim();
+                if (/^\d+$/.test(raw)) {
+                    const n = Number(raw);
+                    if (Number.isSafeInteger(n) && n > 0) {
+                        windows.push(n);
+                    }
+                }
+            });
+            return windows;
+        }
 
-        // Check for existing chart instance and destroy it
-        const existingChart = Chart.getChart(canvasId);
-        if (existingChart) existingChart.destroy();
+        function isValidCandidateWindow(candidate, existingPositive) {
+            if (!Number.isSafeInteger(candidate) || candidate <= 0) return false;
+            if (existingPositive.includes(candidate)) return false;
+            const combined = [...existingPositive, candidate].sort((a, b) => a - b);
+            for (let i = 1; i < combined.length; i++) {
+                if (combined[i] % combined[i - 1] !== 0) {
+                    return false;
+                }
+            }
+            return true;
+        }
 
-        VaporTrail.renderLatencyChart({
-            canvas: canvas,
-            data: data,
-            range: { start, end },
-            mode: currentGraphMode,
-            onZoomComplete: function (start, end) {
-                setTimeInputs(start, end);
-                updateTimeRange({ start, end });
+        function computeNextDefaultTierWindow() {
+            const uniquePositive = Array.from(new Set(getCurrentPositiveWindows())).sort((a, b) => a - b);
+            for (const candidate of STANDARD_TIER_CANDIDATES) {
+                if (isValidCandidateWindow(candidate, uniquePositive)) {
+                    return candidate;
+                }
+            }
+            if (uniquePositive.length === 0) {
+                return 60;
+            }
+            return uniquePositive[uniquePositive.length - 1] * 2;
+        }
+
+        function computeDefaultRetentionForWindow(windowSec) {
+            if (windowSec >= 86400) return 3153600000; // 100 years
+            if (windowSec >= 3600) return 315360000;   // 10 years
+            return 31536000;                           // 1 year
+        }
+
+        function updateRowAccessibilityLabels(row) {
+            if (!row || row.dataset.isRaw === 'true') return;
+            const windowInput = row.querySelector('.window-input');
+            const humanEl = row.querySelector('.window-human-label');
+            const selectEl = row.querySelector('.retention-select');
+            const customEl = row.querySelector('.retention-custom');
+            const removeBtn = row.querySelector('.remove-tier-btn');
+
+            const raw = windowInput ? windowInput.value.trim() : '';
+            const parsed = /^\d+$/.test(raw) ? Number(raw) : NaN;
+            const label = Number.isSafeInteger(parsed) && parsed > 0
+                ? formatWindowLabel(parsed)
+                : 'invalid';
+
+            if (humanEl) {
+                humanEl.textContent = Number.isSafeInteger(parsed) && parsed > 0 ? label : 'Invalid';
+            }
+            if (selectEl) {
+                selectEl.setAttribute('aria-label', `Retention duration for ${label} tier`);
+            }
+            if (customEl) {
+                customEl.setAttribute('aria-label', `Custom retention duration in seconds for ${label} tier`);
+            }
+            if (removeBtn) {
+                removeBtn.setAttribute('aria-label', `Remove ${label} rollup tier`);
+            }
+        }
+
+        function updateRetentionRemovalWarning() {
+            if (!retentionWarningEl) return;
+            if (editingOriginalWindows.length === 0) {
+                retentionWarningEl.hidden = true;
+                retentionWarningEl.textContent = '';
+                return;
+            }
+
+            const currentSet = new Set(getCurrentPositiveWindows());
+            const removed = editingOriginalWindows.filter((w) => !currentSet.has(w));
+            if (removed.length === 0) {
+                retentionWarningEl.hidden = true;
+                retentionWarningEl.textContent = '';
+                return;
+            }
+
+            const formattedRemoved = removed.map((w) => formatWindowLabel(w)).join(', ');
+            retentionWarningEl.textContent = `Removing existing rollup tier(s) (${formattedRemoved}) will permanently delete their stored aggregated data when saved.`;
+            retentionWarningEl.hidden = false;
+        }
+
+        function populateRetentionForm(policiesJSON) {
+            if (!retentionTiersBody) return;
+            retentionTiersBody.innerHTML = '';
+
+            let policies = [];
+            try {
+                const parsed = JSON.parse(policiesJSON || '[]');
+                if (Array.isArray(parsed)) {
+                    policies = parsed;
+                }
+            } catch (_err) {
+                policies = [];
+            }
+
+            if (policies.length === 0) {
+                policies = DEFAULT_POLICIES.map((p) => ({ ...p }));
+            }
+
+            policies.sort((a, b) => Number(a.window) - Number(b.window));
+            policies.forEach((p) => {
+                addRetentionTierRow(Number(p.window), Number(p.retention));
+            });
+            updateRetentionRemovalWarning();
+        }
+
+        function parseAndValidateRetentionPolicies() {
+            const rows = retentionTiersBody ? Array.from(retentionTiersBody.querySelectorAll('tr')) : [];
+            if (rows.length === 0) {
+                return { error: 'At least one aggregated retention window (> 0 seconds) is required.' };
+            }
+
+            const policies = [];
+            for (const row of rows) {
+                const isRaw = row.dataset.isRaw === 'true';
+                const windowInput = row.querySelector('.window-input');
+                const retentionSelect = row.querySelector('.retention-select');
+                const retentionCustom = row.querySelector('.retention-custom');
+
+                if (windowInput) windowInput.classList.remove('is-invalid');
+                if (retentionCustom) retentionCustom.classList.remove('is-invalid');
+
+                let windowVal = 0;
+                if (!isRaw) {
+                    const rawWindow = windowInput ? windowInput.value.trim() : '';
+                    if (!/^\d+$/.test(rawWindow)) {
+                        if (windowInput) windowInput.classList.add('is-invalid');
+                        return { error: 'Every aggregated rollup tier must have a positive integer window in seconds.' };
+                    }
+                    windowVal = Number(rawWindow);
+                    if (!Number.isSafeInteger(windowVal) || windowVal <= 0) {
+                        if (windowInput) windowInput.classList.add('is-invalid');
+                        return { error: 'Every aggregated rollup tier must have a positive integer window in seconds.' };
+                    }
+                }
+
+                let retentionVal;
+                if (retentionSelect && retentionSelect.value === 'custom') {
+                    const rawRetention = retentionCustom ? retentionCustom.value.trim() : '';
+                    if (!/^\d+$/.test(rawRetention)) {
+                        if (retentionCustom) retentionCustom.classList.add('is-invalid');
+                        return { error: 'Custom retention duration must be a positive integer number of seconds.' };
+                    }
+                    retentionVal = Number(rawRetention);
+                    if (!Number.isSafeInteger(retentionVal) || retentionVal <= 0) {
+                        if (retentionCustom) retentionCustom.classList.add('is-invalid');
+                        return { error: 'Custom retention duration must be a positive integer number of seconds.' };
+                    }
+                } else {
+                    retentionVal = Number(retentionSelect ? retentionSelect.value : NaN);
+                    if (!Number.isSafeInteger(retentionVal) || retentionVal <= 0) {
+                        return { error: 'Retention duration must be a positive number of seconds.' };
+                    }
+                }
+
+                if (retentionVal > MAX_RETENTION_SEC) {
+                    if (retentionCustom && retentionSelect && retentionSelect.value === 'custom') {
+                        retentionCustom.classList.add('is-invalid');
+                    }
+                    return { error: `Retention duration ${retentionVal}s exceeds the maximum supported duration.` };
+                }
+
+                policies.push({ window: windowVal, retention: retentionVal });
+            }
+
+            policies.sort((a, b) => a.window - b.window);
+
+            let hasAggregated = false;
+            for (let i = 0; i < policies.length; i++) {
+                const cur = policies[i];
+                if (cur.window > 0) {
+                    hasAggregated = true;
+                }
+                if (i > 0) {
+                    const prev = policies[i - 1];
+                    if (cur.window === prev.window) {
+                        return { error: `Duplicate retention window (${cur.window}s). Each rollup tier must have a unique window.` };
+                    }
+                    if (prev.window > 0 && cur.window % prev.window !== 0) {
+                        return {
+                            error: `Retention window ${cur.window}s (${formatWindowLabel(cur.window)}) must be an exact multiple of ${prev.window}s (${formatWindowLabel(prev.window)}).`
+                        };
+                    }
+                }
+            }
+
+            if (!hasAggregated) {
+                return { error: 'At least one aggregated retention window (> 0 seconds) is required.' };
+            }
+
+            return { policies };
+        }
+
+        // ============================================
+        // MODAL OPEN / SUBMIT / DELETE
+        // ============================================
+
+        function clearModalError() {
+            VaporTrailUI.clearInlineAlert(modalErrorEl);
+            if (modalErrorEl) modalErrorEl.hidden = true;
+        }
+
+        function showModalError(message) {
+            VaporTrailUI.showInlineAlert(modalErrorEl, message, { variant: 'danger', dismissible: true });
+            const modalBody = modalEl ? modalEl.querySelector('.modal-body') : null;
+            if (modalBody) {
+                modalBody.scrollTop = 0;
+            }
+        }
+
+        function clearFormInvalidStates() {
+            if (!targetForm) return;
+            targetForm.querySelectorAll('.is-invalid').forEach((el) => el.classList.remove('is-invalid'));
+        }
+
+        function showAddTargetModal() {
+            clearModalError();
+            clearFormInvalidStates();
+            editingOriginalWindows = [];
+
+            if (modalTitleEl) modalTitleEl.textContent = 'Add Target';
+            if (targetForm) targetForm.reset();
+            if (targetIdInput) targetIdInput.value = '';
+            if (probeTypeSelect) probeTypeSelect.value = 'ping';
+            if (probeIntervalInput) probeIntervalInput.value = '1';
+            if (timeoutInput) timeoutInput.value = '5';
+            if (retentionDetailsEl) retentionDetailsEl.open = false;
+
+            updateProbeAddressGuidance();
+            populateRetentionForm(JSON.stringify(DEFAULT_POLICIES));
+
+            const modal = getTargetModal();
+            if (modal) modal.show();
+        }
+
+        function showEditTargetModal(id) {
+            const target = currentTargets.find((t) => Number(t.ID) === Number(id));
+            if (!target) return;
+
+            clearModalError();
+            clearFormInvalidStates();
+
+            let parsedPolicies = [];
+            try {
+                const raw = JSON.parse(target.RetentionPolicies || '[]');
+                if (Array.isArray(raw)) parsedPolicies = raw;
+            } catch (_err) {
+                parsedPolicies = [];
+            }
+            editingOriginalWindows = parsedPolicies
+                .map((p) => Number(p.window))
+                .filter((w) => Number.isSafeInteger(w) && w > 0)
+                .sort((a, b) => a - b);
+
+            if (modalTitleEl) modalTitleEl.textContent = 'Edit Target';
+            if (targetIdInput) targetIdInput.value = String(target.ID);
+            if (nameInput) nameInput.value = target.Name || '';
+            if (addressInput) addressInput.value = target.Address || '';
+            if (probeTypeSelect) probeTypeSelect.value = target.ProbeType || 'ping';
+            if (probeIntervalInput) probeIntervalInput.value = String(target.ProbeInterval || 1);
+            if (timeoutInput) {
+                const timeoutVal = Number.isFinite(Number(target.Timeout)) && Number(target.Timeout) > 0
+                    ? target.Timeout
+                    : 5;
+                timeoutInput.value = String(timeoutVal);
+            }
+            if (retentionDetailsEl) retentionDetailsEl.open = false;
+
+            updateProbeAddressGuidance();
+            populateRetentionForm(target.RetentionPolicies);
+
+            const modal = getTargetModal();
+            if (modal) modal.show();
+        }
+
+        async function handleTargetFormSubmit(event) {
+            event.preventDefault();
+            if (isSubmittingTarget) return;
+
+            clearModalError();
+            clearFormInvalidStates();
+
+            const id = targetIdInput ? targetIdInput.value.trim() : '';
+            const name = nameInput ? nameInput.value.trim() : '';
+            const address = addressInput ? addressInput.value.trim() : '';
+            const probeType = probeTypeSelect ? probeTypeSelect.value : 'ping';
+            const probeInterval = Number(probeIntervalInput ? probeIntervalInput.value : NaN);
+            const timeout = Number(timeoutInput ? timeoutInput.value : NaN);
+
+            if (!name) {
+                if (nameInput) nameInput.classList.add('is-invalid');
+                showModalError('Target name is required.');
+                return;
+            }
+            if (!address) {
+                if (addressInput) addressInput.classList.add('is-invalid');
+                showModalError('Target address is required.');
+                return;
+            }
+            if (probeType === 'ping' && address.startsWith('-')) {
+                if (addressInput) addressInput.classList.add('is-invalid');
+                showModalError("Ping address must not start with '-'.");
+                return;
+            }
+            if (!Number.isFinite(probeInterval) || probeInterval < MIN_DURATION_SEC || probeInterval > MAX_DURATION_SEC) {
+                if (probeIntervalInput) probeIntervalInput.classList.add('is-invalid');
+                showModalError(`Probe interval must be between ${MIN_DURATION_SEC} and ${MAX_DURATION_SEC} seconds.`);
+                return;
+            }
+            if (!Number.isFinite(timeout) || timeout < MIN_DURATION_SEC || timeout > MAX_DURATION_SEC) {
+                if (timeoutInput) timeoutInput.classList.add('is-invalid');
+                showModalError(`Timeout must be between ${MIN_DURATION_SEC} and ${MAX_DURATION_SEC} seconds.`);
+                return;
+            }
+
+            const retentionResult = parseAndValidateRetentionPolicies();
+            if (retentionResult.error) {
+                if (retentionDetailsEl) retentionDetailsEl.open = true;
+                showModalError(retentionResult.error);
+                return;
+            }
+
+            const payload = {
+                Name: name,
+                Address: address,
+                ProbeType: probeType,
+                ProbeInterval: probeInterval,
+                Timeout: timeout,
+                RetentionPolicies: JSON.stringify(retentionResult.policies)
+            };
+
+            isSubmittingTarget = true;
+            const originalBtnText = saveBtn ? saveBtn.textContent : 'Save Target';
+            if (saveBtn) {
+                saveBtn.disabled = true;
+                saveBtn.textContent = 'Saving...';
+            }
+
+            try {
+                const endpoint = id ? `/api/targets/${encodeURIComponent(id)}` : '/api/targets';
+                const method = id ? 'PUT' : 'POST';
+                const res = await fetch(endpoint, {
+                    method,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!res.ok) {
+                    const serverErr = (await res.text()).trim();
+                    showModalError(serverErr || `Failed to save target (HTTP ${res.status}).`);
+                    return;
+                }
+
+                const modal = getTargetModal();
+                if (modal) modal.hide();
+
+                VaporTrailUI.showToast(
+                    id ? `Target "${name}" updated.` : `Target "${name}" added.`,
+                    { variant: 'success' }
+                );
+                await loadTargets();
+            } catch (_err) {
+                showModalError('Network error while saving target. Please try again.');
+            } finally {
+                isSubmittingTarget = false;
+                if (saveBtn) {
+                    saveBtn.disabled = false;
+                    saveBtn.textContent = originalBtnText;
+                }
+            }
+        }
+
+        async function deleteTarget(id) {
+            const target = currentTargets.find((t) => Number(t.ID) === Number(id));
+            if (!target) return;
+
+            const confirmed = await VaporTrailUI.confirmAction({
+                title: 'Delete Target',
+                message: `Are you sure you want to delete "${target.Name}" (${target.Address})?`,
+                details: 'All historical raw and aggregated probe data and dashboard references for this target will be permanently deleted.',
+                confirmLabel: 'Delete Target',
+                confirmVariant: 'danger'
+            });
+            if (!confirmed) return;
+
+            try {
+                const res = await fetch(`/api/targets/${encodeURIComponent(String(target.ID))}`, {
+                    method: 'DELETE'
+                });
+                if (!res.ok) {
+                    const serverErr = (await res.text()).trim();
+                    VaporTrailUI.showToast(
+                        serverErr || `Failed to delete target "${target.Name}" (HTTP ${res.status}).`,
+                        { variant: 'danger' }
+                    );
+                    return;
+                }
+
+                chartRequestGuard.abort(String(target.ID));
+                targetDataCache.delete(target.ID);
+                targetHiddenLabels.delete(`${target.ID}:heatmap`);
+                targetHiddenLabels.delete(`${target.ID}:line`);
+
+                VaporTrailUI.showToast(`Target "${target.Name}" deleted.`, { variant: 'success' });
+                await loadTargets();
+            } catch (_err) {
+                VaporTrailUI.showToast(`Network error while deleting target "${target.Name}".`, { variant: 'danger' });
+            }
+        }
+
+        // ============================================
+        // TARGET CARDS & CHART RENDERING
+        // ============================================
+
+        function updateTargetHealthAndKPIs(targetId, stats, isError = false) {
+            const dotEl = document.getElementById(`status-dot-${targetId}`);
+            const medianEl = document.getElementById(`kpi-median-${targetId}`);
+            const p95El = document.getElementById(`kpi-p95-${targetId}`);
+            const lossEl = document.getElementById(`kpi-loss-${targetId}`);
+
+            if (isError) {
+                if (dotEl) {
+                    dotEl.className = 'vt-status-dot vt-status-dot-error';
+                    dotEl.dataset.status = 'error';
+                    dotEl.setAttribute('aria-label', 'Status: error loading telemetry');
+                    dotEl.title = 'Failed to load telemetry data';
+                }
+                if (medianEl) medianEl.textContent = '--';
+                if (p95El) p95El.textContent = '--';
+                if (lossEl) {
+                    lossEl.textContent = '--';
+                    lossEl.className = 'vt-kpi-value';
+                }
+                return;
+            }
+
+            if (!stats || !stats.hasData) {
+                if (dotEl) {
+                    dotEl.className = 'vt-status-dot vt-status-dot-unknown';
+                    dotEl.dataset.status = 'unknown';
+                    dotEl.setAttribute('aria-label', 'Status: no data in selected range');
+                    dotEl.title = 'No data in selected time range';
+                }
+                if (medianEl) medianEl.textContent = '--';
+                if (p95El) p95El.textContent = '--';
+                if (lossEl) {
+                    lossEl.textContent = '--';
+                    lossEl.className = 'vt-kpi-value';
+                }
+                return;
+            }
+
+            const effectiveLoss = stats.latestLossPct !== null ? stats.latestLossPct : stats.lossPct;
+            let status = 'ok';
+            let statusText = 'Healthy (0.0% packet loss)';
+            if (effectiveLoss >= 10) {
+                status = 'error';
+                statusText = `High packet loss (${effectiveLoss.toFixed(1)}% latest, ${stats.lossPct.toFixed(1)}% overall)`;
+            } else if (effectiveLoss > 0 || stats.lossPct >= 1) {
+                status = 'warn';
+                statusText = `Packet loss detected (${effectiveLoss.toFixed(1)}% latest, ${stats.lossPct.toFixed(1)}% overall)`;
+            }
+
+            if (dotEl) {
+                dotEl.className = `vt-status-dot vt-status-dot-${status}`;
+                dotEl.dataset.status = status;
+                dotEl.setAttribute('aria-label', `Status: ${statusText}`);
+                dotEl.title = statusText;
+            }
+
+            if (medianEl) {
+                medianEl.textContent = stats.medianMs !== null ? VaporTrail.formatLatencyMs(stats.medianMs) : 'N/A';
+            }
+            if (p95El) {
+                p95El.textContent = stats.p95Ms !== null ? VaporTrail.formatLatencyMs(stats.p95Ms) : 'N/A';
+            }
+            if (lossEl) {
+                lossEl.textContent = `${stats.lossPct.toFixed(1)}%`;
+                lossEl.className = 'vt-kpi-value';
+                if (stats.lossPct >= 10) {
+                    lossEl.classList.add('text-danger');
+                } else if (stats.lossPct > 0) {
+                    lossEl.classList.add('text-warning-emphasis');
+                }
+            }
+        }
+
+        function renderTargetChart(target, data, toolbarState, animate) {
+            const canvasId = `chart-${target.ID}`;
+            const canvas = document.getElementById(canvasId);
+            if (!canvas) return;
+
+            const tooltipEl = document.getElementById(`tooltip-${target.ID}`);
+            const legendEl = document.getElementById(`chart-legend-${target.ID}`);
+
+            if (tooltipEl) {
+                tooltipEl.style.display = 'none';
+            }
+
+            const existingChart = Chart.getChart(canvasId);
+            if (existingChart) {
+                const existingMode = existingChart.config && existingChart.config.type === 'line' ? 'line' : 'heatmap';
+                targetHiddenLabels.set(`${target.ID}:${existingMode}`, VaporTrail.getHiddenLabels(existingChart));
+                existingChart.destroy();
+            }
+            const hiddenLabels = targetHiddenLabels.get(`${target.ID}:${toolbarState.mode}`) || [];
+
+            const stats = VaporTrail.computeSummaryStats(data);
+            updateTargetHealthAndKPIs(target.ID, stats, false);
+
+            VaporTrail.renderLatencyChart({
+                canvas,
+                data,
+                range: { start: toolbarState.start, end: toolbarState.end },
+                mode: toolbarState.mode,
+                useLogScale: toolbarState.logScale,
+                uncapY: toolbarState.uncapY,
+                tooltipEl,
+                hiddenLabels,
+                animate: Boolean(animate),
+                onMetaUpdate: (vtMeta) => {
+                    VaporTrail.renderChartLegend(legendEl, {
+                        mode: toolbarState.mode,
+                        multiTarget: false,
+                        windowSeconds: stats.windowSeconds,
+                        yClipped: Boolean(vtMeta && vtMeta.yClipped),
+                        maxObservedMs: vtMeta ? vtMeta.maxObserved : null,
+                        showRaw: false
+                    });
+                },
+                onZoomComplete: (start, end) => {
+                    toolbar.setRange(start, end, {
+                        activePreset: null,
+                        pushHistory: false,
+                        replaceHistory: true,
+                        notify: true,
+                        reason: 'zoom',
+                        animate: false
+                    });
+                }
+            });
+        }
+
+        async function loadTargetChart(target, toolbarState, options = {}) {
+            const key = String(target.ID);
+            const { signal, token } = chartRequestGuard.next(key);
+
+            const chartContainer = document.getElementById(`chart-container-${target.ID}`);
+            const errorEl = document.getElementById(`chart-error-${target.ID}`);
+            const isSilentRefresh = options.reason === 'refresh' && targetDataCache.has(target.ID);
+
+            if (chartContainer && !isSilentRefresh) {
+                VaporTrailUI.setChartLoading(chartContainer, true);
+            }
+
+            const url = `/api/results/${encodeURIComponent(key)}?start=${encodeURIComponent(toolbarState.start.toISOString())}&end=${encodeURIComponent(toolbarState.end.toISOString())}`;
+
+            try {
+                const res = await fetch(url, { signal });
+                if (!chartRequestGuard.isCurrent(key, token)) return;
+
+                if (!res.ok) {
+                    const errText = (await res.text()).trim();
+                    if (!chartRequestGuard.isCurrent(key, token)) return;
+                    if (errorEl) {
+                        VaporTrailUI.showInlineAlert(
+                            errorEl,
+                            errText || `Failed to load chart data (HTTP ${res.status}).`,
+                            { variant: 'danger', dismissible: false }
+                        );
+                    }
+                    targetDataCache.delete(target.ID);
+                    updateTargetHealthAndKPIs(target.ID, null, true);
+                    return;
+                }
+
+                const data = (await res.json()) || [];
+                if (!chartRequestGuard.isCurrent(key, token)) return;
+
+                if (errorEl) {
+                    VaporTrailUI.clearInlineAlert(errorEl);
+                    errorEl.hidden = true;
+                }
+
+                targetDataCache.set(target.ID, data);
+                renderTargetChart(target, data, toolbarState, options.animate !== false);
+            } catch (err) {
+                if (err && err.name === 'AbortError') return;
+                if (!chartRequestGuard.isCurrent(key, token)) return;
+                if (errorEl) {
+                    VaporTrailUI.showInlineAlert(
+                        errorEl,
+                        'Failed to fetch latency data for this target.',
+                        { variant: 'danger', dismissible: false }
+                    );
+                }
+                targetDataCache.delete(target.ID);
+                updateTargetHealthAndKPIs(target.ID, null, true);
+            } finally {
+                if (chartContainer && chartRequestGuard.isCurrent(key, token)) {
+                    VaporTrailUI.setChartLoading(chartContainer, false);
+                }
+            }
+        }
+
+        function reloadAllCharts(toolbarState, meta = {}) {
+            const reason = meta.reason || 'manual';
+            const animate = meta.animate !== undefined ? Boolean(meta.animate) : true;
+            const isDisplayOnlyChange = reason === 'mode' || reason === 'option';
+
+            for (const target of currentTargets) {
+                if (isDisplayOnlyChange && targetDataCache.has(target.ID)) {
+                    renderTargetChart(target, targetDataCache.get(target.ID), toolbarState, animate);
+                } else {
+                    loadTargetChart(target, toolbarState, { animate, reason });
+                }
+            }
+        }
+
+        function buildTargetCardHtml(target) {
+            const id = Number(target.ID);
+            const safeName = VaporTrail.escapeHTML(target.Name);
+            const safeAddress = VaporTrail.escapeHTML(target.Address);
+            const safeProbeType = VaporTrail.escapeHTML(target.ProbeType);
+            const safeInterval = VaporTrail.escapeHTML(String(target.ProbeInterval));
+            const timeoutVal = Number.isFinite(Number(target.Timeout)) && Number(target.Timeout) > 0
+                ? target.Timeout
+                : 5;
+            const safeTimeout = VaporTrail.escapeHTML(String(timeoutVal));
+            const badgeClass = getProbeBadgeClass(target.ProbeType);
+
+            return `
+                <article class="card target-card p-0 mb-3" id="target-card-${id}" data-target-id="${id}">
+                    <div class="card-header bg-body-tertiary d-flex flex-wrap justify-content-between align-items-start gap-2 py-2 px-3">
+                        <div class="min-w-0">
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <span id="status-dot-${id}" class="vt-status-dot vt-status-dot-unknown" data-status="unknown" role="img" aria-label="Status: loading" title="Loading status..."></span>
+                                <h2 class="h5 mb-0">
+                                    <a href="/graph/${id}" class="link-body-emphasis link-underline-opacity-0 link-underline-opacity-75-hover">${safeName}</a>
+                                </h2>
+                                <span class="badge ${badgeClass} text-uppercase">${safeProbeType}</span>
+                            </div>
+                            <div class="small text-body-secondary mt-1 d-flex flex-wrap gap-3">
+                                <span><span class="fw-medium">Address:</span> <code class="text-body-emphasis text-break">${safeAddress}</code></span>
+                                <span><span class="fw-medium">Interval:</span> ${safeInterval}s</span>
+                                <span><span class="fw-medium">Timeout:</span> ${safeTimeout}s</span>
+                            </div>
+                        </div>
+                        <div class="d-flex flex-wrap align-items-center gap-2 ms-auto">
+                            <div class="d-flex flex-wrap align-items-center gap-1" aria-label="Summary statistics for ${safeName}">
+                                <span class="vt-kpi-pill">
+                                    <span class="vt-kpi-label">Median</span>
+                                    <span class="vt-kpi-value" id="kpi-median-${id}">--</span>
+                                </span>
+                                <span class="vt-kpi-pill">
+                                    <span class="vt-kpi-label">P95</span>
+                                    <span class="vt-kpi-value" id="kpi-p95-${id}">--</span>
+                                </span>
+                                <span class="vt-kpi-pill">
+                                    <span class="vt-kpi-label">Loss %</span>
+                                    <span class="vt-kpi-value" id="kpi-loss-${id}">--</span>
+                                </span>
+                            </div>
+                            <div class="d-flex align-items-center gap-1">
+                                <a href="/graph/${id}" class="btn btn-outline-primary btn-sm">Details</a>
+                                <button type="button" class="btn btn-outline-secondary btn-sm" data-action="edit" data-target-id="${id}">Edit</button>
+                                <button type="button" class="btn btn-outline-danger btn-sm" data-action="delete" data-target-id="${id}">Delete</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="card-body p-3">
+                        <div id="chart-error-${id}" class="mb-2" hidden></div>
+                        <div id="chart-container-${id}" class="vt-chart-container">
+                            <div id="tooltip-${id}" class="vt-tooltip-overlay"></div>
+                            <canvas id="chart-${id}" role="img" aria-label="Latency chart for ${safeName}"></canvas>
+                        </div>
+                    </div>
+                    <div id="chart-legend-${id}" class="vt-chart-legend d-block"></div>
+                </article>
+            `;
+        }
+
+        function destroyExistingCharts() {
+            for (const target of currentTargets) {
+                const chart = Chart.getChart(`chart-${target.ID}`);
+                if (chart) {
+                    const existingMode = chart.config && chart.config.type === 'line' ? 'line' : 'heatmap';
+                    targetHiddenLabels.set(`${target.ID}:${existingMode}`, VaporTrail.getHiddenLabels(chart));
+                    chart.destroy();
+                }
+            }
+        }
+
+        async function loadTargets() {
+            chartRequestGuard.abortAll();
+            VaporTrailUI.clearInlineAlert(pageAlertEl);
+            if (pageAlertEl) pageAlertEl.hidden = true;
+
+            let targets;
+            try {
+                const res = await fetch('/api/targets');
+                if (!res.ok) {
+                    const errText = (await res.text()).trim();
+                    destroyExistingCharts();
+                    currentTargets = [];
+                    VaporTrailUI.showInlineAlert(
+                        pageAlertEl,
+                        errText || `Failed to load targets (HTTP ${res.status}).`,
+                        { variant: 'danger', dismissible: true }
+                    );
+                    if (targetsDiv) {
+                        targetsDiv.innerHTML = '';
+                    }
+                    if (filterEmptyEl) filterEmptyEl.hidden = true;
+                    updateTargetCountBadge(0, 0);
+                    return;
+                }
+                targets = (await res.json()) || [];
+            } catch (_err) {
+                destroyExistingCharts();
+                currentTargets = [];
+                VaporTrailUI.showInlineAlert(
+                    pageAlertEl,
+                    'Network error while loading targets. Please refresh the page.',
+                    { variant: 'danger', dismissible: true }
+                );
+                if (targetsDiv) {
+                    targetsDiv.innerHTML = '';
+                }
+                if (filterEmptyEl) filterEmptyEl.hidden = true;
+                updateTargetCountBadge(0, 0);
+                return;
+            }
+
+            destroyExistingCharts();
+            currentTargets = targets;
+
+            const activeIds = new Set(targets.map((t) => Number(t.ID)));
+            for (const cachedId of Array.from(targetDataCache.keys())) {
+                if (!activeIds.has(Number(cachedId))) {
+                    targetDataCache.delete(cachedId);
+                    targetHiddenLabels.delete(`${cachedId}:heatmap`);
+                    targetHiddenLabels.delete(`${cachedId}:line`);
+                }
+            }
+
+            if (targets.length === 0) {
+                if (filterEmptyEl) filterEmptyEl.hidden = true;
+                updateTargetCountBadge(0, 0);
+                if (targetsDiv) {
+                    targetsDiv.innerHTML = `
+                        <div class="card text-center py-5 px-3">
+                            <div class="card-body">
+                                <h2 class="h5 mb-2">No monitoring targets yet</h2>
+                                <p class="text-body-secondary mb-3">
+                                    Add a Ping, HTTP, or DNS target to start collecting latency and packet-loss telemetry.
+                                </p>
+                                <button type="button" class="btn btn-primary" data-action="add-target">+ Add Your First Target</button>
+                            </div>
+                        </div>
+                    `;
+                }
+                return;
+            }
+
+            if (targetsDiv) {
+                targetsDiv.innerHTML = targets.map(buildTargetCardHtml).join('');
+            }
+            applyTargetFilter();
+
+            const toolbarState = toolbar.getState();
+            for (const target of targets) {
+                loadTargetChart(target, toolbarState, { animate: true, reason: 'initial' });
+            }
+        }
+
+        // ============================================
+        // SHARED TIME-RANGE TOOLBAR & EVENT WIRING
+        // ============================================
+
+        const toolbar = VaporTrailUI.createTimeToolbar(toolbarContainer, {
+            idPrefix: 'targets-tb',
+            presets: ['1h', '6h', '24h', '7d', '30d'],
+            defaultPreset: '1h',
+            showGraphMode: true,
+            showLogScale: true,
+            showUncapY: true,
+            showRawToggle: false,
+            showAutoRefresh: true,
+            syncURL: true,
+            onChange: (state, meta) => {
+                reloadAllCharts(state, meta);
             }
         });
-    }
 
-    initTimeInputs();
-    loadTargets();
+        if (addTargetBtn) {
+            addTargetBtn.addEventListener('click', showAddTargetModal);
+        }
+
+        if (targetSearchInput) {
+            targetSearchInput.addEventListener('input', applyTargetFilter);
+        }
+
+        if (clearSearchBtn) {
+            clearSearchBtn.addEventListener('click', () => {
+                if (targetSearchInput) {
+                    targetSearchInput.value = '';
+                    targetSearchInput.focus();
+                }
+                applyTargetFilter();
+            });
+        }
+
+        if (targetsDiv) {
+            targetsDiv.addEventListener('click', (event) => {
+                const actionBtn = event.target.closest('[data-action]');
+                if (!actionBtn) return;
+                const action = actionBtn.dataset.action;
+                if (action === 'add-target') {
+                    showAddTargetModal();
+                    return;
+                }
+                const targetId = Number(actionBtn.dataset.targetId);
+                if (!Number.isFinite(targetId)) return;
+                if (action === 'edit') {
+                    showEditTargetModal(targetId);
+                } else if (action === 'delete') {
+                    deleteTarget(targetId);
+                }
+            });
+        }
+
+        if (probeTypeSelect) {
+            probeTypeSelect.addEventListener('change', updateProbeAddressGuidance);
+        }
+
+        if (addRetentionTierBtn) {
+            addRetentionTierBtn.addEventListener('click', () => {
+                const nextWindow = computeNextDefaultTierWindow();
+                const nextRetention = computeDefaultRetentionForWindow(nextWindow);
+                addRetentionTierRow(nextWindow, nextRetention);
+            });
+        }
+
+        if (retentionTiersBody) {
+            retentionTiersBody.addEventListener('change', (event) => {
+                const selectEl = event.target.closest('.retention-select');
+                if (selectEl) {
+                    const row = selectEl.closest('tr');
+                    const customEl = row ? row.querySelector('.retention-custom') : null;
+                    if (customEl) {
+                        if (selectEl.value === 'custom') {
+                            customEl.classList.remove('d-none');
+                            customEl.focus();
+                        } else {
+                            customEl.classList.add('d-none');
+                            customEl.classList.remove('is-invalid');
+                        }
+                    }
+                }
+            });
+
+            retentionTiersBody.addEventListener('input', (event) => {
+                const windowInput = event.target.closest('.window-input');
+                if (windowInput) {
+                    windowInput.classList.remove('is-invalid');
+                    const row = windowInput.closest('tr');
+                    updateRowAccessibilityLabels(row);
+                    updateRetentionRemovalWarning();
+                }
+                const customInput = event.target.closest('.retention-custom');
+                if (customInput) {
+                    customInput.classList.remove('is-invalid');
+                }
+            });
+
+            retentionTiersBody.addEventListener('click', (event) => {
+                const removeBtn = event.target.closest('.remove-tier-btn');
+                if (!removeBtn) return;
+                const row = removeBtn.closest('tr');
+                if (row) {
+                    row.remove();
+                    updateRetentionRemovalWarning();
+                }
+            });
+        }
+
+        if (targetForm) {
+            targetForm.addEventListener('submit', handleTargetFormSubmit);
+        }
+
+        if (modalEl) {
+            modalEl.addEventListener('shown.bs.modal', () => {
+                if (nameInput) {
+                    nameInput.focus();
+                }
+            });
+            modalEl.addEventListener('hidden.bs.modal', () => {
+                clearModalError();
+                clearFormInvalidStates();
+            });
+        }
+
+        updateProbeAddressGuidance();
+        loadTargets().then(() => {
+            const editParam = new URLSearchParams(window.location.search).get('edit');
+            if (editParam) {
+                const editId = Number(editParam);
+                if (Number.isFinite(editId) && currentTargets.some((t) => Number(t.ID) === editId)) {
+                    showEditTargetModal(editId);
+                }
+                const cleanedUrl = new URL(window.location);
+                cleanedUrl.searchParams.delete('edit');
+                window.history.replaceState({}, '', cleanedUrl);
+            }
+        });
+    })();
 </script>
 {{template "footer" .}}
