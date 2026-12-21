@@ -105,20 +105,8 @@
     <script src="/static/vendor/hammer.min.js"></script>
     <script src="/static/vendor/chartjs-plugin-zoom.min.js"></script>
     <script src="/static/vaportrail-charts.js"></script>
-    {{else}}
-    <script>
-        const VaporTrail = {
-            escapeHTML(str) {
-                return String(str ?? '')
-                    .replace(/&/g, '&amp;')
-                    .replace(/</g, '&lt;')
-                    .replace(/>/g, '&gt;')
-                    .replace(/"/g, '&quot;')
-                    .replace(/'/g, '&#39;');
-            }
-        };
-    </script>
     {{end}}
+    <script src="/static/vaportrail-ui.js"></script>
 </head>
 
 <body>
