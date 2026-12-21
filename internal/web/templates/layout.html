@@ -1,11 +1,103 @@
+{{define "theme-init"}}
+    <script>
+        (() => {
+            let theme = 'light';
+            try {
+                const stored = localStorage.getItem('vaportrail-theme');
+                if (stored === 'dark' || stored === 'light') {
+                    theme = stored;
+                } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+                    theme = 'dark';
+                }
+            } catch (_err) {
+                if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+                    theme = 'dark';
+                }
+            }
+            document.documentElement.setAttribute('data-bs-theme', theme);
+        })();
+    </script>
+{{end}}
+
+{{define "theme-toggle-script"}}
+    <script>
+        (() => {
+            const STORAGE_KEY = 'vaportrail-theme';
+            const btn = document.getElementById('theme-toggle');
+            if (!btn) return;
+
+            const MOON_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6 .278a.77.77 0 0 1 .08.858 7.2 7.2 0 0 0-.878 3.46c0 4.021 3.278 7.277 7.318 7.277q.792-.001 1.533-.16a.79.79 0 0 1 .81.316.73.73 0 0 1-.031.893A8.35 8.35 0 0 1 8.344 16C3.734 16 0 12.286 0 7.71 0 4.266 2.114 1.312 5.124.06A.75.75 0 0 1 6 .278"/></svg>';
+            const SUN_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0m0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13m8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5M3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8m10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0m-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0m9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707M4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .708"/></svg>';
+
+            function getTheme() {
+                return document.documentElement.getAttribute('data-bs-theme') === 'dark' ? 'dark' : 'light';
+            }
+
+            function renderButton(theme) {
+                const isDark = theme === 'dark';
+                const iconEl = btn.querySelector('.vt-theme-icon');
+                const labelEl = btn.querySelector('.vt-theme-label');
+                if (iconEl) {
+                    iconEl.innerHTML = isDark ? SUN_SVG : MOON_SVG;
+                }
+                if (labelEl) {
+                    labelEl.textContent = isDark ? 'Light' : 'Dark';
+                }
+                btn.setAttribute('aria-pressed', String(isDark));
+                btn.title = isDark ? 'Switch to light theme' : 'Switch to dark theme';
+            }
+
+            function applyTheme(theme, persist) {
+                document.documentElement.setAttribute('data-bs-theme', theme);
+                if (persist) {
+                    try {
+                        localStorage.setItem(STORAGE_KEY, theme);
+                    } catch (_err) {
+                        // Ignore storage errors in restricted contexts
+                    }
+                }
+                renderButton(theme);
+                window.dispatchEvent(new CustomEvent('vaportrail:themechange', { detail: { theme } }));
+            }
+
+            renderButton(getTheme());
+
+            btn.addEventListener('click', () => {
+                const next = getTheme() === 'dark' ? 'light' : 'dark';
+                applyTheme(next, true);
+            });
+
+            if (window.matchMedia) {
+                const media = window.matchMedia('(prefers-color-scheme: dark)');
+                const onMediaChange = (e) => {
+                    try {
+                        const stored = localStorage.getItem(STORAGE_KEY);
+                        if (stored === 'dark' || stored === 'light') return;
+                    } catch (_err) {
+                        // Fall through to system preference
+                    }
+                    applyTheme(e.matches ? 'dark' : 'light', false);
+                };
+                if (typeof media.addEventListener === 'function') {
+                    media.addEventListener('change', onMediaChange);
+                }
+            }
+        })();
+    </script>
+{{end}}
+
 {{define "header"}}
 <!DOCTYPE html>
-<html>
+<html lang="en" data-bs-theme="light">
 
 <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{if .Name}}{{.Name}} - {{end}}VaporTrail</title>
     <link rel="icon" type="image/png" href="/favicon.png">
+    {{template "theme-init"}}
     <link href="/static/vendor/bootstrap.min.css" rel="stylesheet">
+    <link href="/static/vaportrail.css" rel="stylesheet">
     {{if .NeedsCharts}}
     <script src="/static/vendor/chart.umd.min.js"></script>
     <script src="/static/vendor/luxon.min.js"></script>
@@ -27,45 +119,49 @@
         };
     </script>
     {{end}}
-    <style>
-        body {
-            padding: 20px;
-        }
-
-        .target {
-            border: 1px solid #ccc;
-            padding: 10px;
-            margin-bottom: 20px;
-        }
-
-        .chart-container {
-            position: relative;
-            height: 300px;
-            width: 100%;
-        }
-    </style>
 </head>
 
 <body>
-    <nav class="navbar navbar-expand-lg navbar-light bg-light mb-4">
+    <nav class="navbar navbar-expand-lg bg-body-tertiary border-bottom mb-4" aria-label="Main navigation">
         <div class="container-fluid">
-            <a class="navbar-brand" href="/">VaporTrail</a>
-            <div class="collapse navbar-collapse">
-                <div class="navbar-nav">
-                    <a class="nav-link" href="/">Dashboard</a>
-                    <a class="nav-link" href="/dashboards/view">View Dashboards</a>
-                    <a class="nav-link" href="/dashboards/create">Create Dashboard</a>
-                    <a class="nav-link" href="/status">Status</a>
+            <a class="navbar-brand d-flex align-items-center gap-2 fw-semibold" href="/">
+                <img src="/favicon.png" alt="" width="24" height="24">
+                <span>VaporTrail</span>
+            </a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNavbar" aria-controls="mainNavbar" aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="mainNavbar">
+                <ul class="navbar-nav me-auto mb-2 mb-lg-0">
+                    <li class="nav-item">
+                        <a class="nav-link{{if eq .ActiveNav "targets"}} active{{end}}" href="/"{{if eq .ActiveNav "targets"}} aria-current="page"{{end}}>Targets</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link{{if eq .ActiveNav "dashboards"}} active{{end}}" href="/dashboards/view"{{if eq .ActiveNav "dashboards"}} aria-current="page"{{end}}>Dashboards</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link{{if eq .ActiveNav "create"}} active{{end}}" href="/dashboards/create"{{if eq .ActiveNav "create"}} aria-current="page"{{end}}>Create Dashboard</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link{{if eq .ActiveNav "status"}} active{{end}}" href="/status"{{if eq .ActiveNav "status"}} aria-current="page"{{end}}>Status</a>
+                    </li>
+                </ul>
+                <div class="d-flex align-items-center ms-lg-3 mt-2 mt-lg-0">
+                    <button id="theme-toggle" type="button" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1" aria-label="Toggle color theme">
+                        <span class="vt-theme-icon" aria-hidden="true"></span>
+                        <span class="vt-theme-label">Dark</span>
+                    </button>
                 </div>
             </div>
         </div>
     </nav>
-    <div class="container-fluid">
-        {{end}}
+    <main class="container-fluid pb-4">
+{{end}}
 
-        {{define "footer"}}
-    </div>
+{{define "footer"}}
+    </main>
     <script src="/static/vendor/bootstrap.bundle.min.js"></script>
+    {{template "theme-toggle-script"}}
 </body>
 
 </html>

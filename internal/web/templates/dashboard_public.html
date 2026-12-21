@@ -1,10 +1,14 @@
 <!DOCTYPE html>
-<html>
+<html lang="en" data-bs-theme="light">
 
 <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{.Name}} - VaporTrail</title>
     <link rel="icon" type="image/png" href="/favicon.png">
+    {{template "theme-init"}}
     <link href="/static/vendor/bootstrap.min.css" rel="stylesheet">
+    <link href="/static/vaportrail.css" rel="stylesheet">
     {{if .NeedsCharts}}
     <script src="/static/vendor/chart.umd.min.js"></script>
     <script src="/static/vendor/luxon.min.js"></script>
@@ -13,21 +17,22 @@
     <script src="/static/vendor/chartjs-plugin-zoom.min.js"></script>
     <script src="/static/vaportrail-charts.js"></script>
     {{end}}
-    <style>
-        body {
-            padding: 20px;
-        }
-
-        .chart-container {
-            position: relative;
-            height: 300px;
-            width: 100%;
-        }
-    </style>
 </head>
 
 <body>
-    <div class="container-fluid">
+    <header class="navbar bg-body-tertiary border-bottom mb-4">
+        <div class="container-fluid">
+            <span class="navbar-brand d-flex align-items-center gap-2 fw-semibold mb-0">
+                <img src="/favicon.png" alt="" width="24" height="24">
+                <span>VaporTrail</span>
+            </span>
+            <button id="theme-toggle" type="button" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1" aria-label="Toggle color theme">
+                <span class="vt-theme-icon" aria-hidden="true"></span>
+                <span class="vt-theme-label">Dark</span>
+            </button>
+        </div>
+    </header>
+    <main class="container-fluid pb-4">
 
         <div class="dashboard-header">
             <h1>{{.Name}}</h1>
@@ -71,7 +76,8 @@
             .time-controls {
                 margin-bottom: 20px;
                 padding: 10px;
-                background: #f5f5f5;
+                background: var(--bs-tertiary-bg);
+                border: 1px solid var(--bs-border-color);
                 border-radius: 4px;
             }
 
@@ -80,17 +86,17 @@
             }
 
             .graph-card {
-                border: 1px solid #ddd;
+                border: 1px solid var(--bs-border-color);
                 margin-bottom: 20px;
                 border-radius: 4px;
-                background: white;
+                background: var(--bs-body-bg);
             }
 
             .graph-card h3 {
                 margin: 0;
                 padding: 10px 15px;
-                background: #f8f9fa;
-                border-bottom: 1px solid #ddd;
+                background: var(--bs-tertiary-bg);
+                border-bottom: 1px solid var(--bs-border-color);
             }
 
             .graph-chart-container {
@@ -260,8 +266,9 @@
             init();
         </script>
 
-    </div>
+    </main>
     <script src="/static/vendor/bootstrap.bundle.min.js"></script>
+    {{template "theme-toggle-script"}}
 </body>
 
 </html>
