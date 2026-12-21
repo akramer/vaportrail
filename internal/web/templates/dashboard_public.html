@@ -22,151 +22,320 @@
 
 <body>
     <header class="navbar bg-body-tertiary border-bottom mb-4">
-        <div class="container-fluid">
-            <span class="navbar-brand d-flex align-items-center gap-2 fw-semibold mb-0">
-                <img src="/favicon.png" alt="" width="24" height="24">
-                <span>VaporTrail</span>
-            </span>
-            <button id="theme-toggle" type="button" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1" aria-label="Toggle color theme">
+        <div class="container-fluid d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div class="d-flex flex-wrap align-items-center gap-2 min-w-0">
+                <span class="navbar-brand d-inline-flex align-items-center gap-2 fw-semibold mb-0 me-1">
+                    <img src="/favicon.png" alt="" width="24" height="24">
+                    <span>VaporTrail</span>
+                </span>
+                <span class="vr d-none d-sm-inline-block opacity-25" aria-hidden="true"></span>
+                <h1 class="h5 mb-0 text-break">{{.Name}}</h1>
+                <span class="badge rounded-pill bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle">Public Dashboard</span>
+            </div>
+            <button id="theme-toggle" type="button" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1 flex-shrink-0" aria-label="Toggle color theme">
                 <span class="vt-theme-icon" aria-hidden="true"></span>
                 <span class="vt-theme-label">Dark</span>
             </button>
         </div>
     </header>
     <main class="container-fluid pb-4">
-
-        <div class="dashboard-header">
-            <h1>{{.Name}}</h1>
-        </div>
-
-        <div class="time-controls" id="time-controls">
-            <span>Presets:</span>
-            <button onclick="setRange('1h')">Last 1h</button>
-            <button onclick="setRange('24h')">Last 24h</button>
-            <button onclick="setRange('7d')">Last 7d</button>
-            <button onclick="setRange('30d')">Last 30d</button>
-
-            <span style="margin-left: 20px;">Range:</span>
-            <input type="datetime-local" id="start-time" step="1">
-            <span>to</span>
-            <input type="datetime-local" id="end-time" step="1">
-            <button onclick="updateAllGraphs()">Go</button>
-
-            <span style="margin-left: 20px;">Graph Mode:</span>
-            <select id="graph-mode" onchange="changeGraphMode(this.value)">
-                <option value="heatmap">Heatmap</option>
-                <option value="line">Line Chart</option>
-            </select>
-            <span style="margin-left: 20px;">
-                <input type="checkbox" id="log-scale" onchange="updateAllGraphs()">
-                <label for="log-scale">Log Scale</label>
-            </span>
-        </div>
-
+        <div id="public-alert"></div>
+        <div id="toolbar-container"></div>
         <div id="graphs-container"></div>
+    </main>
 
-        <style>
-            .dashboard-header {
-                margin-bottom: 20px;
-            }
+    <script src="/static/vendor/bootstrap.bundle.min.js"></script>
+    {{template "theme-toggle-script"}}
+    <script>
+    (() => {
+        'use strict';
 
-            .dashboard-header h1 {
-                margin: 0;
-            }
+        const publicSlug = '{{.PublicSlug}}';
+        const alertEl = document.getElementById('public-alert');
+        const toolbarContainer = document.getElementById('toolbar-container');
+        const graphsContainer = document.getElementById('graphs-container');
 
-            .time-controls {
-                margin-bottom: 20px;
-                padding: 10px;
-                background: var(--bs-tertiary-bg);
-                border: 1px solid var(--bs-border-color);
-                border-radius: 4px;
-            }
+        const requestGuard = VaporTrailUI.createRequestGuard();
 
-            .time-controls button {
-                margin-right: 5px;
-            }
+        let currentGraphs = [];
+        let graphsLoaded = false;
+        let chartInstances = {};
+        let graphDataCache = {};
+        let hiddenLabelsByGraph = {};
+        let toolbar = null;
 
-            .graph-card {
-                border: 1px solid var(--bs-border-color);
-                margin-bottom: 20px;
-                border-radius: 4px;
-                background: var(--bs-body-bg);
-            }
+        window.targetsMap = {};
 
-            .graph-card h3 {
-                margin: 0;
-                padding: 10px 15px;
-                background: var(--bs-tertiary-bg);
-                border-bottom: 1px solid var(--bs-border-color);
-            }
-
-            .graph-chart-container {
-                position: relative;
-                height: 300px;
-                padding: 10px;
-            }
-        </style>
-
-        <script>
-            const dashboardId = {{.ID }};
-            const publicSlug = '{{.PublicSlug}}';
-            let currentGraphMode = 'heatmap';
-            let chartInstances = {};
-
-            function setInputs(start, end) {
-                document.getElementById('start-time').value = VaporTrail.toLocalISO(start);
-                document.getElementById('end-time').value = VaporTrail.toLocalISO(end);
-            }
-
-            function getInputs() {
-                const s = document.getElementById('start-time').value;
-                const e = document.getElementById('end-time').value;
-                if (s && e) {
-                    return { start: new Date(s), end: new Date(e) };
+        function detectWindowSeconds(allData) {
+            for (const entry of (allData || [])) {
+                if (!entry || !Array.isArray(entry.data)) continue;
+                for (const d of entry.data) {
+                    if (d && typeof d.WindowSeconds === 'number' && Number.isFinite(d.WindowSeconds)) {
+                        return d.WindowSeconds;
+                    }
                 }
-                return null;
             }
+            return null;
+        }
 
-            function setRange(range) {
-                const end = new Date();
-                let start = new Date();
-                switch (range) {
-                    case '1h': start.setTime(end.getTime() - 1 * 60 * 60 * 1000); break;
-                    case '24h': start.setTime(end.getTime() - 24 * 60 * 60 * 1000); break;
-                    case '7d': start.setTime(end.getTime() - 7 * 24 * 60 * 60 * 1000); break;
-                    case '30d': start.setTime(end.getTime() - 30 * 24 * 60 * 60 * 1000); break;
+        function destroyAllCharts() {
+            for (const key of Object.keys(chartInstances)) {
+                if (chartInstances[key]) {
+                    chartInstances[key].destroy();
                 }
-                setInputs(start, end);
-                updateAllGraphs();
+            }
+            chartInstances = {};
+        }
+
+        function renderGraphCards() {
+            destroyAllCharts();
+            graphsContainer.innerHTML = '';
+
+            if (currentGraphs.length === 0) {
+                graphsContainer.innerHTML = `
+                    <div class="card text-center py-5 shadow-sm">
+                        <div class="card-body">
+                            <h2 class="h5 card-title mb-2">No graphs in this dashboard</h2>
+                            <p class="text-body-secondary mb-0">This public dashboard does not have any graphs configured yet.</p>
+                        </div>
+                    </div>
+                `;
+                return;
             }
 
-            function changeGraphMode(mode) {
-                currentGraphMode = mode;
-                updateAllGraphs();
+            const tbState = toolbar ? toolbar.getState() : { mode: 'heatmap' };
+
+            for (const graph of currentGraphs) {
+                const safeTitle = VaporTrail.escapeHTML(graph.Title || 'Untitled Graph');
+                const safeAriaLabel = VaporTrail.escapeHTML(`${graph.Title || 'Latency'} latency chart`);
+                const targetCount = Array.isArray(graph.TargetIDs) ? graph.TargetIDs.length : 0;
+                const targetBadge = targetCount === 1 ? '1 target' : `${targetCount} targets`;
+
+                const section = document.createElement('section');
+                section.className = 'card mb-4 shadow-sm';
+                section.setAttribute('aria-labelledby', `graph-title-${graph.ID}`);
+                section.innerHTML = `
+                    <div class="card-header bg-body-tertiary d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <h2 id="graph-title-${graph.ID}" class="h5 mb-0 text-break">${safeTitle}</h2>
+                        <span class="badge text-bg-secondary">${targetBadge}</span>
+                    </div>
+                    <div class="card-body">
+                        <div id="graph-alert-${graph.ID}"></div>
+                        <div id="chart-container-${graph.ID}" class="vt-chart-container">
+                            <div id="tooltip-${graph.ID}" class="vt-tooltip-overlay"></div>
+                            <canvas id="chart-${graph.ID}" role="img" aria-label="${safeAriaLabel}"></canvas>
+                        </div>
+                    </div>
+                    <div id="legend-${graph.ID}" class="vt-chart-legend d-block"></div>
+                `;
+                graphsContainer.appendChild(section);
+
+                const legendEl = document.getElementById(`legend-${graph.ID}`);
+                VaporTrail.renderChartLegend(legendEl, {
+                    mode: tbState.mode,
+                    multiTarget: true,
+                    showRaw: false
+                });
+            }
+        }
+
+        function drawGraphChart(graph, allData, tbState, options = {}) {
+            const { animate = true } = options;
+            const canvas = document.getElementById(`chart-${graph.ID}`);
+            const tooltipEl = document.getElementById(`tooltip-${graph.ID}`);
+            const legendEl = document.getElementById(`legend-${graph.ID}`);
+            if (!canvas) return;
+
+            let hiddenLabels = hiddenLabelsByGraph[graph.ID] || [];
+            if (chartInstances[graph.ID]) {
+                hiddenLabels = VaporTrail.getHiddenLabels(chartInstances[graph.ID]);
+                hiddenLabelsByGraph[graph.ID] = hiddenLabels;
+                chartInstances[graph.ID].destroy();
+                delete chartInstances[graph.ID];
             }
 
-            async function init() {
-                const urlParams = VaporTrail.getTimeParamsFromURL();
-                if (urlParams) {
-                    setInputs(urlParams.start, urlParams.end);
-                } else {
-                    const end = new Date();
-                    const start = new Date(end.getTime() - 60 * 60 * 1000);
-                    setInputs(start, end);
+            const range = { start: tbState.start, end: tbState.end };
+            const windowSeconds = detectWindowSeconds(allData);
+
+            chartInstances[graph.ID] = VaporTrail.renderLatencyChart({
+                canvas: canvas,
+                data: allData,
+                range: range,
+                mode: tbState.mode,
+                useLogScale: tbState.logScale,
+                uncapY: tbState.uncapY,
+                multiTarget: true,
+                targetsMap: window.targetsMap,
+                tooltipEl: tooltipEl,
+                hiddenLabels: hiddenLabels,
+                animate: animate,
+                onMetaUpdate: function (vtMeta) {
+                    if (legendEl) {
+                        VaporTrail.renderChartLegend(legendEl, {
+                            mode: tbState.mode,
+                            multiTarget: true,
+                            windowSeconds: windowSeconds,
+                            yClipped: Boolean(vtMeta && vtMeta.yClipped),
+                            maxObservedMs: vtMeta ? vtMeta.maxObserved : null,
+                            showRaw: false
+                        });
+                    }
+                },
+                onZoomComplete: function (start, end) {
+                    if (toolbar) {
+                        toolbar.setRange(start, end, { reason: 'zoom', animate: false });
+                    }
+                }
+            });
+        }
+
+        async function loadGraphChart(graph, tbState, options = {}) {
+            const { animate = true, forceFetch = true } = options;
+            const graphKey = `graph-${graph.ID}`;
+            const chartContainer = document.getElementById(`chart-container-${graph.ID}`);
+            const graphAlertEl = document.getElementById(`graph-alert-${graph.ID}`);
+            const canvas = document.getElementById(`chart-${graph.ID}`);
+            if (!canvas || !chartContainer) return;
+
+            const targetIds = Array.isArray(graph.TargetIDs) ? graph.TargetIDs : [];
+            if (targetIds.length === 0) {
+                VaporTrailUI.showInlineAlert(graphAlertEl, 'This graph has no targets configured.', {
+                    variant: 'info',
+                    dismissible: false
+                });
+                return;
+            }
+
+            if (!forceFetch && Object.prototype.hasOwnProperty.call(graphDataCache, graph.ID)) {
+                drawGraphChart(graph, graphDataCache[graph.ID], tbState, { animate });
+                return;
+            }
+
+            const { signal, token } = requestGuard.next(graphKey);
+            VaporTrailUI.setChartLoading(chartContainer, true);
+            VaporTrailUI.clearInlineAlert(graphAlertEl);
+
+            try {
+                const startISO = tbState.start.toISOString();
+                const endISO = tbState.end.toISOString();
+                const encodedSlug = encodeURIComponent(publicSlug);
+
+                const fetchResults = await Promise.all(
+                    targetIds.map(async (targetId) => {
+                        const url = `/public/${encodedSlug}/results/${encodeURIComponent(targetId)}?start=${encodeURIComponent(startISO)}&end=${encodeURIComponent(endISO)}`;
+                        try {
+                            const res = await fetch(url, { signal });
+                            if (!res.ok) {
+                                const detail = (await res.text().catch(() => '')).trim();
+                                return {
+                                    targetId,
+                                    ok: false,
+                                    error: detail || `HTTP ${res.status}`,
+                                    data: []
+                                };
+                            }
+                            const data = (await res.json()) || [];
+                            return { targetId, ok: true, data };
+                        } catch (err) {
+                            if (err && err.name === 'AbortError') throw err;
+                            return {
+                                targetId,
+                                ok: false,
+                                error: (err && err.message) || 'Network error',
+                                data: []
+                            };
+                        }
+                    })
+                );
+
+                if (!requestGuard.isCurrent(graphKey, token)) return;
+
+                const failedTargets = fetchResults.filter(r => !r.ok);
+                const succeededTargets = fetchResults.filter(r => r.ok);
+
+                if (failedTargets.length === fetchResults.length) {
+                    const failedNames = failedTargets
+                        .map(f => window.targetsMap[f.targetId] || `Target ${f.targetId}`)
+                        .join(', ');
+                    VaporTrailUI.showInlineAlert(
+                        graphAlertEl,
+                        `Failed to load latency data for ${failedNames} (${failedTargets[0].error}).`,
+                        { variant: 'danger', dismissible: false }
+                    );
+                    if (chartInstances[graph.ID]) {
+                        chartInstances[graph.ID].destroy();
+                        delete chartInstances[graph.ID];
+                    }
+                    delete graphDataCache[graph.ID];
+                    return;
                 }
 
-                // Public dashboards don't need target name lookup - we won't show target names
+                if (failedTargets.length > 0) {
+                    const failedNames = failedTargets
+                        .map(f => window.targetsMap[f.targetId] || `Target ${f.targetId}`)
+                        .join(', ');
+                    VaporTrailUI.showInlineAlert(
+                        graphAlertEl,
+                        `Could not load data for ${failedNames}. Displaying remaining targets.`,
+                        { variant: 'warning', dismissible: true }
+                    );
+                }
+
+                const allData = succeededTargets.map(r => ({ targetId: r.targetId, data: r.data }));
+                graphDataCache[graph.ID] = allData;
+                drawGraphChart(graph, allData, tbState, { animate });
+            } catch (err) {
+                if (err && err.name === 'AbortError') return;
+                if (!requestGuard.isCurrent(graphKey, token)) return;
+
+                VaporTrailUI.showInlineAlert(
+                    graphAlertEl,
+                    `Failed to load latency data: ${(err && err.message) || 'Network error'}.`,
+                    { variant: 'danger', dismissible: false }
+                );
+            } finally {
+                if (requestGuard.isCurrent(graphKey, token)) {
+                    VaporTrailUI.setChartLoading(chartContainer, false);
+                }
+            }
+        }
+
+        function renderAllGraphs(tbState, options = {}) {
+            if (!graphsLoaded) return;
+            for (const graph of currentGraphs) {
+                loadGraphChart(graph, tbState, options);
+            }
+        }
+
+        async function loadDashboard() {
+            const { signal, token } = requestGuard.next('public-graphs');
+
+            VaporTrailUI.clearInlineAlert(alertEl);
+            graphsContainer.innerHTML = `
+                <div class="d-flex justify-content-center align-items-center py-5 text-body-secondary gap-2">
+                    <div class="spinner-border spinner-border-sm text-primary" role="status">
+                        <span class="visually-hidden">Loading dashboard graphs...</span>
+                    </div>
+                    <span>Loading dashboard graphs...</span>
+                </div>
+            `;
+
+            try {
+                const res = await fetch(`/public/${encodeURIComponent(publicSlug)}/graphs`, { signal });
+                if (!res.ok) {
+                    const errText = (await res.text().catch(() => '')).trim();
+                    throw new Error(errText || `HTTP ${res.status}`);
+                }
+
+                const graphs = (await res.json()) || [];
+                if (!requestGuard.isCurrent('public-graphs', token)) return;
+
+                currentGraphs = Array.isArray(graphs) ? graphs : [];
+                graphsLoaded = true;
+                graphDataCache = {};
                 window.targetsMap = {};
 
-                await loadDashboard();
-            }
-
-            async function loadDashboard() {
-                const res = await fetch(`/public/${publicSlug}/graphs`);
-                const graphs = await res.json() || [];
-
-                // Populate targetsMap from graph data so we can display names
-                for (const graph of graphs) {
+                for (const graph of currentGraphs) {
                     if (graph.TargetNames) {
                         for (const [id, name] of Object.entries(graph.TargetNames)) {
                             window.targetsMap[id] = name;
@@ -174,102 +343,63 @@
                     }
                 }
 
-                const container = document.getElementById('graphs-container');
-                container.innerHTML = '';
-
-                for (const key in chartInstances) {
-                    if (chartInstances[key]) {
-                        chartInstances[key].destroy();
-                    }
+                renderGraphCards();
+                if (currentGraphs.length > 0 && toolbar) {
+                    renderAllGraphs(toolbar.getState(), { animate: true, forceFetch: true });
                 }
-                chartInstances = {};
+            } catch (err) {
+                if (err && err.name === 'AbortError') return;
+                if (!requestGuard.isCurrent('public-graphs', token)) return;
 
-                for (const graph of graphs) {
-                    const div = document.createElement('div');
-                    div.className = 'graph-card';
-                    div.innerHTML = `
-                <h3>${VaporTrail.escapeHTML(graph.Title)}</h3>
-                <div class="graph-chart-container" style="position: relative;">
-                    <div id="tooltip-${graph.ID}" style="position: absolute; top: 10px; right: 10px; background: rgba(0, 0, 0, 0.8); color: #fff; padding: 10px; border-radius: 5px; pointer-events: none; font-family: monospace; font-size: 12px; z-index: 100; display: none; min-width: 150px;"></div>
-                    <canvas id="chart-${graph.ID}"></canvas>
-                </div>
-            `;
-                    container.appendChild(div);
-                    loadGraphChart(graph);
-                }
-
-                if (graphs.length === 0) {
-                    container.innerHTML = '<p>No graphs in this dashboard.</p>';
-                }
-            }
-
-            async function loadGraphChart(graph, enableAnimation = true, explicitRange = null) {
-                const range = explicitRange || getInputs();
-                if (!range) return;
-
-                const targetIds = graph.TargetIDs || [];
-                if (targetIds.length === 0) return;
-
-                const allData = [];
-                for (const targetId of targetIds) {
-                    const url = `/public/${publicSlug}/results/${targetId}?start=${range.start.toISOString()}&end=${range.end.toISOString()}`;
-                    const res = await fetch(url);
-                    if (!res.ok) {
-                        console.error(`Failed to load public results for target ${targetId}:`, res.status);
-                        continue;
-                    }
-                    const data = (await res.json()) || [];
-                    allData.push({ targetId, data });
-                }
-
-                const canvasId = `chart-${graph.ID}`;
-                const canvas = document.getElementById(canvasId);
-                if (!canvas) return;
-
-                if (chartInstances[graph.ID]) {
-                    chartInstances[graph.ID].destroy();
-                }
-
-                const useLogScale = document.getElementById('log-scale').checked;
-
-                const tooltipEl = document.getElementById(`tooltip-${graph.ID}`);
-
-                chartInstances[graph.ID] = VaporTrail.renderLatencyChart({
-                    canvas: canvas,
-                    data: allData,
-                    range: range,
-                    mode: currentGraphMode,
-                    useLogScale: useLogScale,
-                    multiTarget: true,
-                    targetsMap: window.targetsMap,
-                    tooltipEl: tooltipEl,
-                    animate: enableAnimation,
-                    onZoomComplete: function (start, end) {
-                        setInputs(start, end);
-                        updateAllGraphs(false, { start, end });
-                    }
-                });
-            }
-
-            async function updateAllGraphs(enableAnimation = true, explicitRange = null) {
-                const range = explicitRange || getInputs();
-                if (range) {
-                    VaporTrail.updateURLTimeParams(range.start, range.end);
-                }
-
-                const res = await fetch(`/public/${publicSlug}/graphs`);
-                const graphs = await res.json() || [];
-                for (const graph of graphs) {
-                    loadGraphChart(graph, enableAnimation, range);
+                graphsLoaded = false;
+                VaporTrailUI.showInlineAlert(
+                    alertEl,
+                    `Failed to load dashboard graphs: ${(err && err.message) || 'Network error'}.`,
+                    { variant: 'danger', dismissible: false }
+                );
+                graphsContainer.innerHTML = `
+                    <div class="card text-center py-4 shadow-sm">
+                        <div class="card-body">
+                            <p class="text-body-secondary mb-3">Unable to load this dashboard right now.</p>
+                            <button type="button" class="btn btn-outline-primary btn-sm" id="retry-public-graphs-btn">Retry</button>
+                        </div>
+                    </div>
+                `;
+                const retryBtn = document.getElementById('retry-public-graphs-btn');
+                if (retryBtn) {
+                    retryBtn.addEventListener('click', loadDashboard, { once: true });
                 }
             }
+        }
 
-            init();
-        </script>
+        function init() {
+            toolbar = VaporTrailUI.createTimeToolbar(toolbarContainer, {
+                idPrefix: 'dash-public-tb',
+                presets: ['1h', '6h', '24h', '7d', '30d'],
+                defaultPreset: '1h',
+                showGraphMode: true,
+                showLogScale: true,
+                showUncapY: true,
+                showRawToggle: false,
+                showAutoRefresh: true,
+                syncURL: true,
+                onChange: (tbState, meta) => {
+                    if (!graphsLoaded) return;
+                    const reason = meta && meta.reason ? meta.reason : '';
+                    const forceFetch = reason !== 'mode' && reason !== 'option';
+                    renderAllGraphs(tbState, {
+                        animate: Boolean(meta && meta.animate),
+                        forceFetch
+                    });
+                }
+            });
 
-    </main>
-    <script src="/static/vendor/bootstrap.bundle.min.js"></script>
-    {{template "theme-toggle-script"}}
+            loadDashboard();
+        }
+
+        init();
+    })();
+    </script>
 </body>
 
 </html>

@@ -1,384 +1,755 @@
 {{template "header" .}}
 
-<div class="dashboard-header">
-    <h1>View Dashboards</h1>
-    <div class="dashboard-controls">
-        <label for="dashboard-select">Dashboard:</label>
-        <select id="dashboard-select" onchange="loadSelectedDashboard()">
-            <option value="">-- Select a Dashboard --</option>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+    <h1 class="h3 mb-0">Dashboards</h1>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        <label for="dashboard-select" class="visually-hidden">Select Dashboard</label>
+        <select id="dashboard-select" class="form-select form-select-sm" style="width: auto; min-width: 200px; max-width: 100%;">
+            <option value="">All Dashboards</option>
         </select>
-        <button onclick="editDashboard()" id="edit-btn" style="display:none;">Edit</button>
-        <button onclick="deleteDashboard()" id="delete-btn" style="display:none;">Delete</button>
-        <a href="/dashboards/create" class="btn-create">+ Create New</a>
+        <a id="edit-btn" href="/dashboards/create" class="btn btn-outline-secondary btn-sm d-none">Edit</a>
+        <button type="button" id="delete-btn" class="btn btn-outline-danger btn-sm d-none">Delete</button>
+        <a href="/dashboards/create" class="btn btn-success btn-sm">+ New Dashboard</a>
     </div>
 </div>
 
-<div class="time-controls" style="display:none;" id="time-controls">
-    <span>Presets:</span>
-    <button onclick="setRange('1h')">Last 1h</button>
-    <button onclick="setRange('24h')">Last 24h</button>
-    <button onclick="setRange('7d')">Last 7d</button>
-    <button onclick="setRange('30d')">Last 30d</button>
+<div id="dashboard-alert"></div>
 
-    <span style="margin-left: 20px;">Range:</span>
-    <input type="datetime-local" id="start-time" step="1">
-    <span>to</span>
-    <input type="datetime-local" id="end-time" step="1">
-    <button onclick="updateAllGraphs()">Go</button>
-
-    <span style="margin-left: 20px;">Graph Mode:</span>
-    <select id="graph-mode" onchange="changeGraphMode(this.value)">
-        <option value="heatmap">Heatmap</option>
-        <option value="line">Line Chart</option>
-    </select>
-    <span style="margin-left: 20px;">
-        <input type="checkbox" id="log-scale" onchange="updateAllGraphs()">
-        <label for="log-scale">Log Scale</label>
-    </span>
+<div id="public-link-banner" class="alert alert-success d-none flex-wrap align-items-center justify-content-between gap-2 mb-3" role="status">
+    <div class="d-flex flex-wrap align-items-center gap-2 min-w-0">
+        <span class="badge text-bg-success">Public</span>
+        <span>This dashboard is public:</span>
+        <a id="public-link" href="" target="_blank" rel="noopener noreferrer" class="alert-link text-break"></a>
+    </div>
+    <button type="button" id="copy-public-link-btn" class="btn btn-outline-success btn-sm text-nowrap">Copy Link</button>
 </div>
 
-<div id="public-link-banner"
-    style="display:none; margin-bottom: 15px; padding: 10px 15px; background: #d4edda; border: 1px solid #c3e6cb; border-radius: 4px;">
-    <span>📢 This dashboard is public: </span>
-    <a id="public-link" href="" target="_blank" style="font-weight: bold;"></a>
-</div>
-
-<div id="graphs-container"></div>
-
-<style>
-    .dashboard-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 20px;
-    }
-
-    .dashboard-controls {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-    }
-
-    .dashboard-controls select {
-        padding: 5px 10px;
-        min-width: 200px;
-    }
-
-    .btn-create {
-        background: #198754;
-        color: #fff;
-        padding: 8px 15px;
-        text-decoration: none;
-        border-radius: 4px;
-    }
-
-    .btn-create:hover,
-    .btn-create:focus {
-        background: #157347;
-        color: #fff;
-    }
-
-    .time-controls {
-        margin-bottom: 20px;
-        padding: 10px;
-        background: #f5f5f5;
-        border-radius: 4px;
-    }
-
-    .time-controls button {
-        margin-right: 5px;
-    }
-
-    .graph-card {
-        border: 1px solid #ddd;
-        margin-bottom: 20px;
-        border-radius: 4px;
-        background: white;
-    }
-
-    .graph-card h3 {
-        margin: 0;
-        padding: 10px 15px;
-        background: #f8f9fa;
-        border-bottom: 1px solid #ddd;
-    }
-
-    .graph-chart-container {
-        position: relative;
-        height: 300px;
-        padding: 10px;
-    }
-
-    #tooltip-overlay {
-        position: absolute;
-        top: 10px;
-        right: 10px;
-        background: rgba(0, 0, 0, 0.8);
-        color: #fff;
-        padding: 10px;
-        border-radius: 5px;
-        pointer-events: none;
-        font-family: monospace;
-        font-size: 12px;
-        z-index: 100;
-        display: none;
-        min-width: 150px;
-        box-shadow: 0 0 10px rgba(0, 0, 0, 0.5);
-    }
-</style>
+<div id="toolbar-container" class="d-none"></div>
+<div id="dashboard-directory"></div>
+<div id="graphs-container" class="d-none"></div>
 
 <script>
+(() => {
+    'use strict';
+
+    const dashboardSelect = document.getElementById('dashboard-select');
+    const editBtn = document.getElementById('edit-btn');
+    const deleteBtn = document.getElementById('delete-btn');
+    const alertEl = document.getElementById('dashboard-alert');
+    const publicBanner = document.getElementById('public-link-banner');
+    const publicLinkEl = document.getElementById('public-link');
+    const copyPublicLinkBtn = document.getElementById('copy-public-link-btn');
+    const toolbarContainer = document.getElementById('toolbar-container');
+    const directoryContainer = document.getElementById('dashboard-directory');
+    const graphsContainer = document.getElementById('graphs-container');
+
+    const requestGuard = VaporTrailUI.createRequestGuard();
+
     let dashboards = [];
+    let dashboardsLoaded = false;
     let currentDashboardId = null;
-    let currentGraphMode = 'heatmap';
+    let graphsLoadedForId = null;
+    let currentGraphs = [];
+    let currentPublicUrl = '';
     let chartInstances = {};
+    let graphDataCache = {};
+    let hiddenLabelsByGraph = {};
+    let toolbar = null;
 
-    function setInputs(start, end) {
-        document.getElementById('start-time').value = VaporTrail.toLocalISO(start);
-        document.getElementById('end-time').value = VaporTrail.toLocalISO(end);
-    }
+    window.targetsMap = {};
 
-    function getInputs() {
-        const s = document.getElementById('start-time').value;
-        const e = document.getElementById('end-time').value;
-        if (s && e) {
-            return { start: new Date(s), end: new Date(e) };
+    function detectWindowSeconds(allData) {
+        for (const entry of (allData || [])) {
+            if (!entry || !Array.isArray(entry.data)) continue;
+            for (const d of entry.data) {
+                if (d && typeof d.WindowSeconds === 'number' && Number.isFinite(d.WindowSeconds)) {
+                    return d.WindowSeconds;
+                }
+            }
         }
         return null;
     }
 
-    function setRange(range) {
-        const end = new Date();
-        let start = new Date();
-        switch (range) {
-            case '1h': start.setTime(end.getTime() - 1 * 60 * 60 * 1000); break;
-            case '24h': start.setTime(end.getTime() - 24 * 60 * 60 * 1000); break;
-            case '7d': start.setTime(end.getTime() - 7 * 24 * 60 * 60 * 1000); break;
-            case '30d': start.setTime(end.getTime() - 30 * 24 * 60 * 60 * 1000); break;
-        }
-        setInputs(start, end);
-        updateAllGraphs();
-    }
-
-    function changeGraphMode(mode) {
-        currentGraphMode = mode;
-        updateAllGraphs();
-    }
-
-    async function init() {
-        // Initialize time range
-        const urlParams = VaporTrail.getTimeParamsFromURL();
-        if (urlParams) {
-            setInputs(urlParams.start, urlParams.end);
-        } else {
-            // Default to last 1h
-            const end = new Date();
-            const start = new Date(end.getTime() - 60 * 60 * 1000);
-            setInputs(start, end);
-        }
-
-        // Initialize targets map (populated from graph data)
-        window.targetsMap = {};
-
-        // Load dashboards
-        const res = await fetch('/api/dashboards');
-        dashboards = await res.json() || [];
-
-        const select = document.getElementById('dashboard-select');
-        for (const d of dashboards) {
-            const opt = document.createElement('option');
-            opt.value = d.ID;
-            opt.textContent = d.Name;
-            select.appendChild(opt);
-        }
-
-        // Check if a dashboard is specified in URL
-        const params = new URLSearchParams(window.location.search);
-        const dashboardId = params.get('id');
-        if (dashboardId) {
-            select.value = dashboardId;
-            loadSelectedDashboard();
-        }
-    }
-
-    async function loadSelectedDashboard() {
-        const select = document.getElementById('dashboard-select');
-        const dashboardId = parseInt(select.value);
-
-        if (!dashboardId) {
-            currentDashboardId = null;
-            for (const key in chartInstances) {
-                if (chartInstances[key]) {
-                    chartInstances[key].destroy();
-                }
-            }
-            chartInstances = {};
-            document.getElementById('graphs-container').innerHTML = '';
-            document.getElementById('time-controls').style.display = 'none';
-            document.getElementById('edit-btn').style.display = 'none';
-            document.getElementById('delete-btn').style.display = 'none';
-            document.getElementById('public-link-banner').style.display = 'none';
-            return;
-        }
-
-        currentDashboardId = dashboardId;
-        document.getElementById('time-controls').style.display = 'block';
-        document.getElementById('edit-btn').style.display = 'inline-block';
-        document.getElementById('delete-btn').style.display = 'inline-block';
-
-        // Check if dashboard is public and show link
-        const dashboard = dashboards.find(d => d.ID === dashboardId);
-        const publicBanner = document.getElementById('public-link-banner');
-        if (dashboard && dashboard.IsPublic && dashboard.PublicSlug) {
-            const publicUrl = window.location.origin + '/public/' + dashboard.PublicSlug;
-            document.getElementById('public-link').href = publicUrl;
-            document.getElementById('public-link').textContent = publicUrl;
-            publicBanner.style.display = 'block';
-        } else {
-            publicBanner.style.display = 'none';
-        }
-
-        // Update URL (preserve time params if they exist)
-        const currentUrl = new URL(window.location);
-        currentUrl.searchParams.set('id', dashboardId);
-        // Ensure we don't lose start/end if they are already in the URL or inputs
-        const range = getInputs();
-        if (range) {
-            currentUrl.searchParams.set('start', range.start.toISOString());
-            currentUrl.searchParams.set('end', range.end.toISOString());
-        }
-        history.pushState(null, '', currentUrl);
-
-        // Load graphs
-        const res = await fetch(`/api/dashboards/${dashboardId}/graphs`);
-        const graphs = await res.json() || [];
-
-        // Populate targetsMap from graph data
-        for (const graph of graphs) {
-            if (graph.TargetNames) {
-                for (const [id, name] of Object.entries(graph.TargetNames)) {
-                    window.targetsMap[id] = name;
-                }
-            }
-        }
-
-        const container = document.getElementById('graphs-container');
-        container.innerHTML = '';
-
-        // Destroy existing chart instances
-        for (const key in chartInstances) {
+    function destroyAllCharts() {
+        for (const key of Object.keys(chartInstances)) {
             if (chartInstances[key]) {
                 chartInstances[key].destroy();
             }
         }
         chartInstances = {};
+    }
 
-        for (const graph of graphs) {
-            const div = document.createElement('div');
-            div.className = 'graph-card';
-            div.innerHTML = `
-                <h3>${VaporTrail.escapeHTML(graph.Title)}</h3>
-                <div class="graph-chart-container" style="position: relative;">
-                    <div id="tooltip-${graph.ID}" class="tooltip-overlay" style="position: absolute; top: 10px; right: 10px; background: rgba(0, 0, 0, 0.8); color: #fff; padding: 10px; border-radius: 5px; pointer-events: none; font-family: monospace; font-size: 12px; z-index: 100; display: none; min-width: 150px;"></div>
-                    <canvas id="chart-${graph.ID}"></canvas>
-                </div>
-            `;
-            container.appendChild(div);
+    function populateDashboardSelect() {
+        dashboardSelect.innerHTML = '';
+        const defaultOpt = document.createElement('option');
+        defaultOpt.value = '';
+        defaultOpt.textContent = 'All Dashboards';
+        dashboardSelect.appendChild(defaultOpt);
 
-            // Load chart for this graph
-            loadGraphChart(graph);
+        for (const d of dashboards) {
+            const opt = document.createElement('option');
+            opt.value = String(d.ID);
+            opt.textContent = d.Name;
+            dashboardSelect.appendChild(opt);
         }
 
-        if (graphs.length === 0) {
-            container.innerHTML = '<p>No graphs in this dashboard. <a href="/dashboards/create?id=' + dashboardId + '">Add some graphs</a>.</p>';
+        if (currentDashboardId !== null) {
+            dashboardSelect.value = String(currentDashboardId);
         }
     }
 
-    async function loadGraphChart(graph, enableAnimation = true, explicitRange = null) {
-        const range = explicitRange || getInputs();
-        if (!range) return;
+    function updatePublicBanner(dashboard) {
+        if (dashboard && dashboard.IsPublic && dashboard.PublicSlug) {
+            currentPublicUrl = `${window.location.origin}/public/${encodeURIComponent(dashboard.PublicSlug)}`;
+            publicLinkEl.href = currentPublicUrl;
+            publicLinkEl.textContent = currentPublicUrl;
+            publicBanner.classList.remove('d-none');
+            publicBanner.classList.add('d-flex');
+        } else {
+            currentPublicUrl = '';
+            publicLinkEl.removeAttribute('href');
+            publicLinkEl.textContent = '';
+            publicBanner.classList.remove('d-flex');
+            publicBanner.classList.add('d-none');
+        }
+    }
 
-        const targetIds = graph.TargetIDs || [];
-        if (targetIds.length === 0) return;
-
-        // Fetch data for all targets
-        const allData = [];
-        for (const targetId of targetIds) {
-            const url = `/api/results/${targetId}?start=${range.start.toISOString()}&end=${range.end.toISOString()}`;
-            const res = await fetch(url);
-            if (!res.ok) {
-                console.error(`Failed to load results for target ${targetId}:`, res.status);
-                continue;
-            }
-            const data = (await res.json()) || [];
-            allData.push({ targetId, data });
+    function renderDashboardDirectory() {
+        if (dashboards.length === 0) {
+            directoryContainer.innerHTML = `
+                <div class="card text-center py-5 shadow-sm">
+                    <div class="card-body">
+                        <h2 class="h4 card-title mb-2">No dashboards yet</h2>
+                        <p class="text-body-secondary mb-4">Create a custom dashboard to compare latency and packet loss across multiple targets.</p>
+                        <a href="/dashboards/create" class="btn btn-success">+ Create Your First Dashboard</a>
+                    </div>
+                </div>
+            `;
+            return;
         }
 
-        const canvasId = `chart-${graph.ID}`;
-        const canvas = document.getElementById(canvasId);
+        const cardsHtml = dashboards.map((d) => {
+            const safeName = VaporTrail.escapeHTML(d.Name || 'Untitled Dashboard');
+            const isPublic = Boolean(d.IsPublic && d.PublicSlug);
+            const badgeHtml = isPublic
+                ? '<span class="badge text-bg-success flex-shrink-0">Public</span>'
+                : '<span class="badge text-bg-secondary flex-shrink-0">Private</span>';
+            const descText = isPublic
+                ? 'Shared via public read-only link.'
+                : 'Private dashboard visible inside VaporTrail.';
+            const publicLinkBtn = isPublic
+                ? `<a href="/public/${encodeURIComponent(d.PublicSlug)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-success btn-sm ms-auto">Public View</a>`
+                : '';
+
+            return `
+                <div class="col">
+                    <div class="card h-100 shadow-sm">
+                        <div class="card-body d-flex flex-column">
+                            <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                                <h2 class="h5 card-title mb-0 text-break">${safeName}</h2>
+                                ${badgeHtml}
+                            </div>
+                            <p class="card-text small text-body-secondary mb-3">${descText}</p>
+                            <div class="mt-auto d-flex flex-wrap align-items-center gap-2">
+                                <button type="button" class="btn btn-primary btn-sm" data-open-dashboard="${Number(d.ID)}">Open</button>
+                                <a href="/dashboards/create?id=${encodeURIComponent(d.ID)}" class="btn btn-outline-secondary btn-sm">Edit</a>
+                                ${publicLinkBtn}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        directoryContainer.innerHTML = `<div class="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-3">${cardsHtml}</div>`;
+    }
+
+    function showDashboardDirectory(options = {}) {
+        const { pushHistory = false, clearAlert = true } = options;
+
+        requestGuard.abortAll();
+        destroyAllCharts();
+
+        currentDashboardId = null;
+        graphsLoadedForId = null;
+        currentGraphs = [];
+        graphDataCache = {};
+        hiddenLabelsByGraph = {};
+        window.targetsMap = {};
+
+        if (toolbar) {
+            toolbar.setOption('autoRefreshSec', 0, { silent: true });
+        }
+
+        dashboardSelect.value = '';
+        editBtn.classList.add('d-none');
+        deleteBtn.classList.add('d-none');
+        updatePublicBanner(null);
+        toolbarContainer.classList.add('d-none');
+        graphsContainer.classList.add('d-none');
+        graphsContainer.innerHTML = '';
+        directoryContainer.classList.remove('d-none');
+        document.title = 'Dashboards - VaporTrail';
+
+        if (clearAlert) {
+            VaporTrailUI.clearInlineAlert(alertEl);
+        }
+
+        renderDashboardDirectory();
+
+        if (pushHistory) {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('id');
+            url.searchParams.delete('start');
+            url.searchParams.delete('end');
+            window.history.pushState({ dashboardId: null }, '', url.toString());
+        }
+    }
+
+    function selectDashboardByParam(rawId, options = {}) {
+        const trimmed = String(rawId || '').trim();
+        if (!trimmed) {
+            showDashboardDirectory({ pushHistory: false, clearAlert: true });
+            return;
+        }
+
+        const isValidInt = /^\d+$/.test(trimmed);
+        const parsedId = isValidInt ? Number(trimmed) : NaN;
+        const dashboard = Number.isSafeInteger(parsedId)
+            ? dashboards.find(d => d.ID === parsedId)
+            : null;
+
+        if (!dashboard) {
+            showDashboardDirectory({ pushHistory: false, clearAlert: false });
+            VaporTrailUI.showInlineAlert(
+                alertEl,
+                'It may have been deleted or the link may be invalid. Choose a dashboard below.',
+                { variant: 'warning', title: 'Dashboard not found.', dismissible: true }
+            );
+            return;
+        }
+
+        selectDashboard(dashboard.ID, options);
+    }
+
+    function selectDashboard(dashboardId, options = {}) {
+        const { pushHistory = true, animate = true } = options;
+        const dashboard = dashboards.find(d => d.ID === dashboardId);
+        if (!dashboard) {
+            showDashboardDirectory({ pushHistory: false, clearAlert: false });
+            VaporTrailUI.showInlineAlert(
+                alertEl,
+                'Choose another dashboard below.',
+                { variant: 'warning', title: 'Dashboard not found.', dismissible: true }
+            );
+            return;
+        }
+
+        requestGuard.abortAll();
+        destroyAllCharts();
+
+        currentDashboardId = dashboardId;
+        graphsLoadedForId = null;
+        currentGraphs = [];
+        graphDataCache = {};
+        hiddenLabelsByGraph = {};
+        window.targetsMap = {};
+
+        dashboardSelect.value = String(dashboardId);
+        editBtn.href = `/dashboards/create?id=${encodeURIComponent(dashboardId)}`;
+        editBtn.classList.remove('d-none');
+        deleteBtn.classList.remove('d-none');
+        updatePublicBanner(dashboard);
+
+        directoryContainer.classList.add('d-none');
+        toolbarContainer.classList.remove('d-none');
+        graphsContainer.classList.remove('d-none');
+        VaporTrailUI.clearInlineAlert(alertEl);
+        document.title = `${dashboard.Name} - Dashboards - VaporTrail`;
+
+        if (pushHistory && toolbar) {
+            const currentState = toolbar.getState();
+            if (currentState.activePreset) {
+                toolbar.applyPreset(currentState.activePreset, { silent: true, syncURL: false });
+            }
+            const nextState = toolbar.getState();
+            const url = new URL(window.location.href);
+            url.searchParams.set('id', String(dashboardId));
+            url.searchParams.set('start', nextState.start.toISOString());
+            url.searchParams.set('end', nextState.end.toISOString());
+            window.history.pushState({ dashboardId }, '', url.toString());
+        }
+
+        loadDashboardGraphs(dashboardId, { animate });
+    }
+
+    async function loadDashboardGraphs(dashboardId, options = {}) {
+        const { animate = true } = options;
+        const { signal, token } = requestGuard.next('dashboard-graphs');
+
+        graphsContainer.innerHTML = `
+            <div class="d-flex justify-content-center align-items-center py-5 text-body-secondary gap-2">
+                <div class="spinner-border spinner-border-sm text-primary" role="status">
+                    <span class="visually-hidden">Loading dashboard graphs...</span>
+                </div>
+                <span>Loading dashboard graphs...</span>
+            </div>
+        `;
+
+        try {
+            const res = await fetch(`/api/dashboards/${encodeURIComponent(dashboardId)}/graphs`, { signal });
+            if (!res.ok) {
+                const errText = (await res.text().catch(() => '')).trim();
+                throw new Error(errText || `HTTP ${res.status}`);
+            }
+
+            const graphs = (await res.json()) || [];
+            if (!requestGuard.isCurrent('dashboard-graphs', token)) return;
+
+            currentGraphs = graphs;
+            graphsLoadedForId = dashboardId;
+            window.targetsMap = {};
+
+            for (const graph of currentGraphs) {
+                if (graph.TargetNames) {
+                    for (const [id, name] of Object.entries(graph.TargetNames)) {
+                        window.targetsMap[id] = name;
+                    }
+                }
+            }
+
+            renderGraphCards();
+            if (currentGraphs.length > 0 && toolbar) {
+                renderAllGraphs(toolbar.getState(), { animate, forceFetch: true });
+            }
+        } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            if (!requestGuard.isCurrent('dashboard-graphs', token)) return;
+
+            graphsContainer.innerHTML = '';
+            VaporTrailUI.showInlineAlert(
+                alertEl,
+                `Failed to load graphs for this dashboard: ${(err && err.message) || 'Network error'}.`,
+                { variant: 'danger', dismissible: true }
+            );
+        }
+    }
+
+    function renderGraphCards() {
+        destroyAllCharts();
+        graphsContainer.innerHTML = '';
+
+        if (currentGraphs.length === 0) {
+            graphsContainer.innerHTML = `
+                <div class="card text-center py-5 shadow-sm">
+                    <div class="card-body">
+                        <h2 class="h5 card-title mb-2">No graphs in this dashboard yet</h2>
+                        <p class="text-body-secondary mb-3">Add one or more latency graphs to start monitoring targets on this dashboard.</p>
+                        <a href="/dashboards/create?id=${encodeURIComponent(currentDashboardId)}" class="btn btn-primary btn-sm">Add Graphs</a>
+                    </div>
+                </div>
+            `;
+            return;
+        }
+
+        const tbState = toolbar ? toolbar.getState() : { mode: 'heatmap' };
+
+        for (const graph of currentGraphs) {
+            const safeTitle = VaporTrail.escapeHTML(graph.Title || 'Untitled Graph');
+            const safeAriaLabel = VaporTrail.escapeHTML(`${graph.Title || 'Latency'} latency chart`);
+            const targetCount = Array.isArray(graph.TargetIDs) ? graph.TargetIDs.length : 0;
+            const targetBadge = targetCount === 1 ? '1 target' : `${targetCount} targets`;
+
+            const section = document.createElement('section');
+            section.className = 'card mb-4 shadow-sm';
+            section.setAttribute('aria-labelledby', `graph-title-${graph.ID}`);
+            section.innerHTML = `
+                <div class="card-header bg-body-tertiary d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <h2 id="graph-title-${graph.ID}" class="h5 mb-0 text-break">${safeTitle}</h2>
+                    <span class="badge text-bg-secondary">${targetBadge}</span>
+                </div>
+                <div class="card-body">
+                    <div id="graph-alert-${graph.ID}"></div>
+                    <div id="chart-container-${graph.ID}" class="vt-chart-container">
+                        <div id="tooltip-${graph.ID}" class="vt-tooltip-overlay"></div>
+                        <canvas id="chart-${graph.ID}" role="img" aria-label="${safeAriaLabel}"></canvas>
+                    </div>
+                </div>
+                <div id="legend-${graph.ID}" class="vt-chart-legend d-block"></div>
+            `;
+            graphsContainer.appendChild(section);
+
+            const legendEl = document.getElementById(`legend-${graph.ID}`);
+            VaporTrail.renderChartLegend(legendEl, {
+                mode: tbState.mode,
+                multiTarget: true,
+                showRaw: false
+            });
+        }
+    }
+
+    function drawGraphChart(graph, allData, tbState, options = {}) {
+        const { animate = true } = options;
+        const canvas = document.getElementById(`chart-${graph.ID}`);
+        const tooltipEl = document.getElementById(`tooltip-${graph.ID}`);
+        const legendEl = document.getElementById(`legend-${graph.ID}`);
         if (!canvas) return;
 
+        let hiddenLabels = hiddenLabelsByGraph[graph.ID] || [];
         if (chartInstances[graph.ID]) {
+            hiddenLabels = VaporTrail.getHiddenLabels(chartInstances[graph.ID]);
+            hiddenLabelsByGraph[graph.ID] = hiddenLabels;
             chartInstances[graph.ID].destroy();
+            delete chartInstances[graph.ID];
         }
 
-        const useLogScale = document.getElementById('log-scale').checked;
-
-        const tooltipEl = document.getElementById(`tooltip-${graph.ID}`);
+        const range = { start: tbState.start, end: tbState.end };
+        const windowSeconds = detectWindowSeconds(allData);
 
         chartInstances[graph.ID] = VaporTrail.renderLatencyChart({
             canvas: canvas,
             data: allData,
             range: range,
-            mode: currentGraphMode,
-            useLogScale: useLogScale,
+            mode: tbState.mode,
+            useLogScale: tbState.logScale,
+            uncapY: tbState.uncapY,
             multiTarget: true,
             targetsMap: window.targetsMap,
             tooltipEl: tooltipEl,
-            animate: enableAnimation,
+            hiddenLabels: hiddenLabels,
+            animate: animate,
+            onMetaUpdate: function (vtMeta) {
+                if (legendEl) {
+                    VaporTrail.renderChartLegend(legendEl, {
+                        mode: tbState.mode,
+                        multiTarget: true,
+                        windowSeconds: windowSeconds,
+                        yClipped: Boolean(vtMeta && vtMeta.yClipped),
+                        maxObservedMs: vtMeta ? vtMeta.maxObserved : null,
+                        showRaw: false
+                    });
+                }
+            },
             onZoomComplete: function (start, end) {
-                setInputs(start, end);
-                updateAllGraphs(false, { start, end });
+                if (toolbar) {
+                    toolbar.setRange(start, end, { reason: 'zoom', animate: false });
+                }
             }
         });
     }
 
-    async function updateAllGraphs(enableAnimation = true, explicitRange = null) {
-        if (!currentDashboardId) return;
+    async function loadGraphChart(graph, tbState, options = {}) {
+        const { animate = true, forceFetch = true } = options;
+        const graphKey = `graph-${graph.ID}`;
+        const chartContainer = document.getElementById(`chart-container-${graph.ID}`);
+        const graphAlertEl = document.getElementById(`graph-alert-${graph.ID}`);
+        const canvas = document.getElementById(`chart-${graph.ID}`);
+        if (!canvas || !chartContainer) return;
 
-        // Sync to URL
-        const range = explicitRange || getInputs();
-        if (range) {
-            // Preserve dashboard ID in URL
-            const url = new URL(window.location);
-            url.searchParams.set('id', currentDashboardId);
-            url.searchParams.set('start', range.start.toISOString());
-            url.searchParams.set('end', range.end.toISOString());
-            window.history.pushState({}, '', url);
+        const targetIds = Array.isArray(graph.TargetIDs) ? graph.TargetIDs : [];
+        if (targetIds.length === 0) {
+            VaporTrailUI.showInlineAlert(graphAlertEl, 'This graph has no targets configured.', {
+                variant: 'info',
+                dismissible: false
+            });
+            return;
         }
 
-        const res = await fetch(`/api/dashboards/${currentDashboardId}/graphs`);
-        const graphs = await res.json() || [];
-        for (const graph of graphs) {
-            loadGraphChart(graph, enableAnimation, range);
+        if (!forceFetch && Object.prototype.hasOwnProperty.call(graphDataCache, graph.ID)) {
+            drawGraphChart(graph, graphDataCache[graph.ID], tbState, { animate });
+            return;
+        }
+
+        const { signal, token } = requestGuard.next(graphKey);
+        VaporTrailUI.setChartLoading(chartContainer, true);
+        VaporTrailUI.clearInlineAlert(graphAlertEl);
+
+        try {
+            const startISO = tbState.start.toISOString();
+            const endISO = tbState.end.toISOString();
+
+            const fetchResults = await Promise.all(
+                targetIds.map(async (targetId) => {
+                    const url = `/api/results/${encodeURIComponent(targetId)}?start=${encodeURIComponent(startISO)}&end=${encodeURIComponent(endISO)}`;
+                    try {
+                        const res = await fetch(url, { signal });
+                        if (!res.ok) {
+                            const detail = (await res.text().catch(() => '')).trim();
+                            return {
+                                targetId,
+                                ok: false,
+                                error: detail || `HTTP ${res.status}`,
+                                data: []
+                            };
+                        }
+                        const data = (await res.json()) || [];
+                        return { targetId, ok: true, data };
+                    } catch (err) {
+                        if (err && err.name === 'AbortError') throw err;
+                        return {
+                            targetId,
+                            ok: false,
+                            error: (err && err.message) || 'Network error',
+                            data: []
+                        };
+                    }
+                })
+            );
+
+            if (!requestGuard.isCurrent(graphKey, token)) return;
+
+            const failedTargets = fetchResults.filter(r => !r.ok);
+            const succeededTargets = fetchResults.filter(r => r.ok);
+
+            if (failedTargets.length === fetchResults.length) {
+                const failedNames = failedTargets
+                    .map(f => window.targetsMap[f.targetId] || `Target ${f.targetId}`)
+                    .join(', ');
+                VaporTrailUI.showInlineAlert(
+                    graphAlertEl,
+                    `Failed to load latency data for ${failedNames} (${failedTargets[0].error}).`,
+                    { variant: 'danger', dismissible: false }
+                );
+                if (chartInstances[graph.ID]) {
+                    chartInstances[graph.ID].destroy();
+                    delete chartInstances[graph.ID];
+                }
+                delete graphDataCache[graph.ID];
+                return;
+            }
+
+            if (failedTargets.length > 0) {
+                const failedNames = failedTargets
+                    .map(f => window.targetsMap[f.targetId] || `Target ${f.targetId}`)
+                    .join(', ');
+                VaporTrailUI.showInlineAlert(
+                    graphAlertEl,
+                    `Could not load data for ${failedNames}. Displaying remaining targets.`,
+                    { variant: 'warning', dismissible: true }
+                );
+            }
+
+            const allData = succeededTargets.map(r => ({ targetId: r.targetId, data: r.data }));
+            graphDataCache[graph.ID] = allData;
+            drawGraphChart(graph, allData, tbState, { animate });
+        } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            if (!requestGuard.isCurrent(graphKey, token)) return;
+
+            VaporTrailUI.showInlineAlert(
+                graphAlertEl,
+                `Failed to load latency data: ${(err && err.message) || 'Network error'}.`,
+                { variant: 'danger', dismissible: false }
+            );
+        } finally {
+            if (requestGuard.isCurrent(graphKey, token)) {
+                VaporTrailUI.setChartLoading(chartContainer, false);
+            }
         }
     }
 
-    function editDashboard() {
-        if (currentDashboardId) {
-            window.location.href = '/dashboards/create?id=' + currentDashboardId;
+    function renderAllGraphs(tbState, options = {}) {
+        if (!currentDashboardId || graphsLoadedForId !== currentDashboardId) return;
+        for (const graph of currentGraphs) {
+            loadGraphChart(graph, tbState, options);
         }
     }
 
     async function deleteDashboard() {
         if (!currentDashboardId) return;
-        if (!confirm('Are you sure you want to delete this dashboard?')) return;
 
-        await fetch(`/api/dashboards/${currentDashboardId}`, { method: 'DELETE' });
-        window.location.href = '/dashboards/view';
+        const dashboard = dashboards.find(d => d.ID === currentDashboardId);
+        const dashName = dashboard ? dashboard.Name : `Dashboard #${currentDashboardId}`;
+
+        const confirmed = await VaporTrailUI.confirmAction({
+            title: 'Delete Dashboard',
+            message: `Are you sure you want to delete "${dashName}"?`,
+            details: 'This removes the dashboard and its graph definitions. Underlying target measurements remain intact.',
+            confirmLabel: 'Delete Dashboard',
+            cancelLabel: 'Cancel',
+            confirmVariant: 'danger'
+        });
+        if (!confirmed) return;
+
+        const idToDelete = currentDashboardId;
+        deleteBtn.disabled = true;
+
+        try {
+            const res = await fetch(`/api/dashboards/${encodeURIComponent(idToDelete)}`, {
+                method: 'DELETE'
+            });
+            if (!res.ok) {
+                const errText = (await res.text().catch(() => '')).trim();
+                const message = `Failed to delete dashboard "${dashName}"${errText ? `: ${errText}` : ` (HTTP ${res.status})`}.`;
+                VaporTrailUI.showInlineAlert(alertEl, message, { variant: 'danger', dismissible: true });
+                VaporTrailUI.showToast(message, { variant: 'danger', title: 'Delete Failed' });
+                return;
+            }
+
+            dashboards = dashboards.filter(d => d.ID !== idToDelete);
+            populateDashboardSelect();
+            showDashboardDirectory({ pushHistory: true, clearAlert: true });
+            VaporTrailUI.showToast(`Deleted dashboard "${dashName}".`, { variant: 'success' });
+        } catch (err) {
+            const message = `Failed to delete dashboard "${dashName}": ${(err && err.message) || 'Network error'}.`;
+            VaporTrailUI.showInlineAlert(alertEl, message, { variant: 'danger', dismissible: true });
+            VaporTrailUI.showToast(message, { variant: 'danger', title: 'Delete Failed' });
+        } finally {
+            deleteBtn.disabled = false;
+        }
+    }
+
+    async function copyPublicLink() {
+        if (!currentPublicUrl) return;
+        const copied = await VaporTrailUI.copyToClipboard(currentPublicUrl, copyPublicLinkBtn);
+        if (!copied) {
+            VaporTrailUI.showToast('Unable to copy public link to clipboard.', { variant: 'warning' });
+        }
+    }
+
+    function handlePopState() {
+        if (!dashboardsLoaded) return;
+
+        const params = new URLSearchParams(window.location.search);
+        const urlId = params.get('id');
+
+        if (!urlId || !urlId.trim()) {
+            showDashboardDirectory({ pushHistory: false, clearAlert: true });
+            return;
+        }
+
+        const trimmed = urlId.trim();
+        const parsedId = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
+        if (
+            Number.isSafeInteger(parsedId) &&
+            parsedId === currentDashboardId &&
+            graphsLoadedForId === currentDashboardId
+        ) {
+            if (toolbar) {
+                renderAllGraphs(toolbar.getState(), { animate: false, forceFetch: true });
+            }
+            return;
+        }
+
+        selectDashboardByParam(urlId, { pushHistory: false, animate: false });
+    }
+
+    async function loadDashboardsList() {
+        const { signal, token } = requestGuard.next('dashboard-list');
+
+        directoryContainer.classList.remove('d-none');
+        directoryContainer.innerHTML = `
+            <div class="d-flex justify-content-center align-items-center py-5 text-body-secondary gap-2">
+                <div class="spinner-border spinner-border-sm text-primary" role="status">
+                    <span class="visually-hidden">Loading dashboards...</span>
+                </div>
+                <span>Loading dashboards...</span>
+            </div>
+        `;
+        VaporTrailUI.clearInlineAlert(alertEl);
+
+        try {
+            const res = await fetch('/api/dashboards', { signal });
+            if (!res.ok) {
+                const errText = (await res.text().catch(() => '')).trim();
+                throw new Error(errText || `HTTP ${res.status}`);
+            }
+
+            const data = (await res.json()) || [];
+            if (!requestGuard.isCurrent('dashboard-list', token)) return;
+
+            dashboards = Array.isArray(data) ? data : [];
+            dashboardsLoaded = true;
+            populateDashboardSelect();
+
+            const params = new URLSearchParams(window.location.search);
+            const urlId = params.get('id');
+            if (urlId) {
+                selectDashboardByParam(urlId, { pushHistory: false, animate: true });
+            } else {
+                showDashboardDirectory({ pushHistory: false, clearAlert: true });
+            }
+        } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            if (!requestGuard.isCurrent('dashboard-list', token)) return;
+
+            dashboardsLoaded = false;
+            VaporTrailUI.showInlineAlert(
+                alertEl,
+                `Failed to load dashboards: ${(err && err.message) || 'Network error'}.`,
+                { variant: 'danger', dismissible: false }
+            );
+            directoryContainer.innerHTML = `
+                <div class="card text-center py-4 shadow-sm">
+                    <div class="card-body">
+                        <p class="text-body-secondary mb-3">Unable to load your dashboards right now.</p>
+                        <button type="button" class="btn btn-outline-primary btn-sm" id="retry-dashboards-btn">Retry</button>
+                    </div>
+                </div>
+            `;
+            const retryBtn = document.getElementById('retry-dashboards-btn');
+            if (retryBtn) {
+                retryBtn.addEventListener('click', loadDashboardsList, { once: true });
+            }
+        }
+    }
+
+    function init() {
+        toolbar = VaporTrailUI.createTimeToolbar(toolbarContainer, {
+            idPrefix: 'dash-view-tb',
+            presets: ['1h', '6h', '24h', '7d', '30d'],
+            defaultPreset: '1h',
+            showGraphMode: true,
+            showLogScale: true,
+            showUncapY: true,
+            showRawToggle: false,
+            showAutoRefresh: true,
+            syncURL: true,
+            extraURLParams: () => currentDashboardId ? { id: String(currentDashboardId) } : {},
+            onChange: (tbState, meta) => {
+                const reason = meta && meta.reason ? meta.reason : '';
+                if (reason === 'popstate') {
+                    return;
+                }
+                if (!currentDashboardId || graphsLoadedForId !== currentDashboardId) {
+                    return;
+                }
+                const forceFetch = reason !== 'mode' && reason !== 'option';
+                renderAllGraphs(tbState, {
+                    animate: Boolean(meta && meta.animate),
+                    forceFetch
+                });
+            }
+        });
+
+        window.addEventListener('popstate', handlePopState);
+
+        dashboardSelect.addEventListener('change', () => {
+            const val = dashboardSelect.value;
+            if (!val) {
+                showDashboardDirectory({ pushHistory: true, clearAlert: true });
+                return;
+            }
+            selectDashboard(Number(val), { pushHistory: true, animate: true });
+        });
+
+        deleteBtn.addEventListener('click', deleteDashboard);
+        copyPublicLinkBtn.addEventListener('click', copyPublicLink);
+
+        directoryContainer.addEventListener('click', (event) => {
+            const openBtn = event.target.closest('[data-open-dashboard]');
+            if (!openBtn) return;
+            const id = Number(openBtn.getAttribute('data-open-dashboard'));
+            if (Number.isSafeInteger(id) && id > 0) {
+                selectDashboard(id, { pushHistory: true, animate: true });
+            }
+        });
+
+        loadDashboardsList();
     }
 
     init();
+})();
 </script>
 
 {{template "footer" .}}
