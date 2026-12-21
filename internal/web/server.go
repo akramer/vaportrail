@@ -525,14 +525,20 @@ func (s *Server) handleGetResults(w http.ResponseWriter, r *http.Request) {
 	apiResults := make([]APIResult, 0)
 
 	if r.URL.Query().Get("raw") == "true" {
-		// User: "render the first 1000"
-		// Just pull 1000. DB query is ordered by time ASC, so this gives first 1000.
-		rawResults, err := s.db.GetRawResults(id, start, end, 1000)
+		// Fetch up to 1001 newest raw samples (returned in ASC order) so we can detect
+		// exact truncation and return the newest 1000 samples with an explicit header.
+		const maxRawResults = 1000
+		rawResults, err := s.db.GetRawResults(id, start, end, maxRawResults+1)
 		if err != nil {
 			http.Error(w, "Failed to get raw results: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		// No longer erroring on > 1000, just returning what we got (capped at 1000 by query limit)
+		if len(rawResults) > maxRawResults {
+			rawResults = rawResults[len(rawResults)-maxRawResults:]
+			w.Header().Set("X-VaporTrail-Raw-Truncated", "true")
+		} else {
+			w.Header().Set("X-VaporTrail-Raw-Truncated", "false")
+		}
 
 		for _, rr := range rawResults {
 			var apiRes APIResult

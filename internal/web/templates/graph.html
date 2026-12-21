@@ -1,189 +1,541 @@
 {{template "header" .}}
 
-<h1>{{.Name}}</h1>
-<p>
-    <strong>Address:</strong> {{.Address}} |
-    <strong>Type:</strong> {{.ProbeType}} |
-    <strong>Interval:</strong> {{.ProbeInterval}}s
-</p>
+<nav aria-label="breadcrumb" class="mb-2">
+    <ol class="breadcrumb mb-0 small">
+        <li class="breadcrumb-item"><a href="/">Targets</a></li>
+        <li class="breadcrumb-item active" aria-current="location">{{.Name}}</li>
+    </ol>
+</nav>
 
-<div class="controls">
-    <span>Presets:</span>
-    <button onclick="setRange('1h')">Last 1h</button>
-    <button onclick="setRange('24h')">Last 24h</button>
-    <button onclick="setRange('7d')">Last 7d</button>
-    <button onclick="setRange('30d')">Last 30d</button>
-
-    <span style="margin-left: 20px; margin-right: 5px;">Move:</span>
-    <button onclick="moveTime(-60)">-1h</button>
-    <button onclick="moveTime(-5)">-5m</button>
-    <button onclick="moveTime(5)">+5m</button>
-    <button onclick="moveTime(60)">+1h</button>
-
-    <span style="margin-left: 20px;">Range:</span>
-    <input type="datetime-local" id="start-time" step="1">
-    <span>to</span>
-    <input type="datetime-local" id="end-time" step="1">
-    <button onclick="updateFromInputs()">Go</button>
-
-    <span style="margin-left: 20px;">Graph Mode: </span>
-    <select id="graph-mode" onchange="changeGraphMode(this.value)">
-        <option value="heatmap">Heatmap</option>
-        <option value="line">Line Chart</option>
-    </select>
-    <span style="margin-left: 20px;">
-        <input type="checkbox" id="show-raw" onchange="loadChart()">
-        <label for="show-raw">Show Raw Timings</label>
-    </span>
-    <span style="margin-left: 20px;">
-        <input type="checkbox" id="log-scale" onchange="loadChart()">
-        <label for="log-scale">Log Scale</label>
-    </span>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        <h1 class="h2 mb-0">{{.Name}}</h1>
+        <span class="badge text-bg-secondary text-uppercase">{{.ProbeType}}</span>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        <a href="/?edit={{.ID}}" class="btn btn-outline-primary btn-sm">Edit Target</a>
+        <a href="/" class="btn btn-outline-secondary btn-sm">Back to Targets</a>
+    </div>
 </div>
 
-<style>
-    #tooltip-overlay {
-        position: absolute;
-        top: 10px;
-        right: 10px;
-        background: rgba(0, 0, 0, 0.8);
-        color: #fff;
-        padding: 10px;
-        border-radius: 5px;
-        pointer-events: none;
-        font-family: monospace;
-        font-size: 12px;
-        z-index: 100;
-        display: none;
-        min-width: 150px;
-        box-shadow: 0 0 10px rgba(0, 0, 0, 0.5);
-    }
-</style>
-
-<div class="chart-container" style="position: relative;">
-    <div id="tooltip-overlay"></div>
-    <canvas id="chart"></canvas>
+<div class="card mb-3">
+    <div class="card-body py-2 px-3">
+        <div class="d-flex flex-wrap align-items-center gap-3 small">
+            <div>
+                <span class="text-body-secondary">Address:</span>
+                <span class="fw-medium font-monospace ms-1">{{.Address}}</span>
+            </div>
+            <div class="vr d-none d-sm-inline-block" aria-hidden="true"></div>
+            <div>
+                <span class="text-body-secondary">Probe Type:</span>
+                <span class="fw-medium text-uppercase ms-1">{{.ProbeType}}</span>
+            </div>
+            <div class="vr d-none d-sm-inline-block" aria-hidden="true"></div>
+            <div>
+                <span class="text-body-secondary">Interval:</span>
+                <span class="fw-medium font-monospace ms-1">{{.ProbeInterval}}s</span>
+            </div>
+            <div class="vr d-none d-sm-inline-block" aria-hidden="true"></div>
+            <div>
+                <span class="text-body-secondary">Timeout:</span>
+                <span class="fw-medium font-monospace ms-1">{{.Timeout}}s</span>
+            </div>
+            <div class="vr d-none d-md-inline-block" aria-hidden="true"></div>
+            <div>
+                <span class="text-body-secondary">Retention:</span>
+                <span id="retention-summary" class="fw-medium ms-1" data-retention-policies="{{.RetentionPolicies}}">—</span>
+            </div>
+        </div>
+    </div>
 </div>
+
+<section aria-label="Latency summary">
+    <div class="row row-cols-2 row-cols-md-4 g-3 mb-3">
+        <div class="col">
+            <div class="card h-100">
+                <div class="card-body py-2 px-3">
+                    <div class="small text-body-secondary">Median (P50)</div>
+                    <div id="kpi-median" class="fs-4 fw-semibold font-monospace lh-sm mt-1">—</div>
+                    <div id="kpi-min" class="small text-body-secondary mt-1">Min: —</div>
+                </div>
+            </div>
+        </div>
+        <div class="col">
+            <div class="card h-100">
+                <div class="card-body py-2 px-3">
+                    <div class="small text-body-secondary">P95 Latency</div>
+                    <div id="kpi-p95" class="fs-4 fw-semibold font-monospace lh-sm mt-1">—</div>
+                    <div id="kpi-p99" class="small text-body-secondary mt-1">P99: —</div>
+                </div>
+            </div>
+        </div>
+        <div class="col">
+            <div class="card h-100">
+                <div class="card-body py-2 px-3">
+                    <div class="d-flex justify-content-between align-items-center gap-1">
+                        <span class="small text-body-secondary">Max (P100)</span>
+                        <span id="kpi-ycapped-badge" class="vt-y-capped-badge" title="Chart Y-axis is capped to P95 scale; enable Full Y-Axis to inspect full spikes" hidden>Y-capped</span>
+                    </div>
+                    <div id="kpi-max" class="fs-4 fw-semibold font-monospace lh-sm mt-1">—</div>
+                    <div id="kpi-max-note" class="small text-body-secondary mt-1">Peak latency</div>
+                </div>
+            </div>
+        </div>
+        <div class="col">
+            <div class="card h-100">
+                <div class="card-body py-2 px-3">
+                    <div class="d-flex justify-content-between align-items-center gap-1">
+                        <span class="small text-body-secondary">Packet Loss</span>
+                        <span id="kpi-bucket-badge" class="badge text-bg-secondary" hidden></span>
+                    </div>
+                    <div id="kpi-loss" class="fs-4 fw-semibold font-monospace lh-sm mt-1">—</div>
+                    <div id="kpi-counts" class="small text-body-secondary mt-1">Success: — / Timeout: —</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<div id="graph-toolbar"></div>
+
+<div id="graph-error-alert" hidden></div>
+
+<div id="raw-truncated-banner" class="alert alert-warning mb-3" role="alert" hidden>
+    Showing only the latest 1,000 raw probe samples in this range. Zoom into a shorter time range to inspect all raw timings.
+</div>
+
+<section aria-label="Latency chart">
+    <div class="card">
+        <div class="card-body p-3">
+            <div id="chart-wrapper" class="vt-chart-container-lg">
+                <div id="tooltip-overlay" class="vt-tooltip-overlay"></div>
+                <canvas id="chart" role="img" aria-label="Latency chart for {{.Name}}"></canvas>
+            </div>
+        </div>
+        <div id="chart-legend-bar" class="vt-chart-legend">
+            <div id="chart-legend" class="flex-grow-1"></div>
+            <div id="chart-yclip-action" hidden>
+                <button type="button" id="btn-toggle-uncap-y" class="btn btn-sm py-0 px-2 text-warning-emphasis bg-warning-subtle border border-warning-subtle">Show Full Y-Axis</button>
+            </div>
+        </div>
+    </div>
+</section>
 
 <script>
-    const targetID = {{.ID }};
-    let currentGraphMode = 'heatmap';
+(() => {
+    'use strict';
+
+    const targetID = {{.ID}};
+
+    let toolbar = null;
     let chartInstance = null;
+    let lastFetched = null;
+    const requestGuard = VaporTrailUI.createRequestGuard();
 
-    function setInputs(start, end) {
-        document.getElementById('start-time').value = VaporTrail.toLocalISO(start);
-        document.getElementById('end-time').value = VaporTrail.toLocalISO(end);
-    }
+    const retentionSummaryEl = document.getElementById('retention-summary');
+    const toolbarEl = document.getElementById('graph-toolbar');
+    const errorAlertEl = document.getElementById('graph-error-alert');
+    const rawTruncatedBannerEl = document.getElementById('raw-truncated-banner');
+    const chartWrapperEl = document.getElementById('chart-wrapper');
+    const canvasEl = document.getElementById('chart');
+    const tooltipEl = document.getElementById('tooltip-overlay');
+    const legendEl = document.getElementById('chart-legend');
+    const yClipActionEl = document.getElementById('chart-yclip-action');
+    const btnToggleUncapY = document.getElementById('btn-toggle-uncap-y');
 
-    function getInputs() {
-        const s = document.getElementById('start-time').value;
-        const e = document.getElementById('end-time').value;
-        if (s && e) {
-            return { start: new Date(s), end: new Date(e) };
+    const kpiMedianEl = document.getElementById('kpi-median');
+    const kpiMinEl = document.getElementById('kpi-min');
+    const kpiP95El = document.getElementById('kpi-p95');
+    const kpiP99El = document.getElementById('kpi-p99');
+    const kpiMaxEl = document.getElementById('kpi-max');
+    const kpiMaxNoteEl = document.getElementById('kpi-max-note');
+    const kpiYCappedBadgeEl = document.getElementById('kpi-ycapped-badge');
+    const kpiLossEl = document.getElementById('kpi-loss');
+    const kpiCountsEl = document.getElementById('kpi-counts');
+    const kpiBucketBadgeEl = document.getElementById('kpi-bucket-badge');
+
+    function formatRetentionDuration(seconds) {
+        const s = Math.round(Number(seconds));
+        if (!Number.isFinite(s) || s <= 0) return 'N/A';
+        const YEAR = 365 * 86400;
+        const HALF_YEAR = 15768000;
+        const MONTH = 30 * 86400;
+        if (s >= YEAR) {
+            const years = s / YEAR;
+            return Math.abs(years - Math.round(years)) < 0.01
+                ? `${Math.round(years)}y`
+                : `${years.toFixed(1)}y`;
         }
-        return null;
-    }
-
-    function setRange(range) {
-        const end = new Date();
-        let start = new Date();
-        switch (range) {
-            case '1h': start.setTime(end.getTime() - 1 * 60 * 60 * 1000); break;
-            case '24h': start.setTime(end.getTime() - 24 * 60 * 60 * 1000); break;
-            case '7d': start.setTime(end.getTime() - 7 * 24 * 60 * 60 * 1000); break;
-            case '30d': start.setTime(end.getTime() - 30 * 24 * 60 * 60 * 1000); break;
+        if (s === HALF_YEAR) {
+            return '6mo';
         }
-        setInputs(start, end);
-        loadChart();
-    }
-
-    function moveTime(minutes) {
-        const range = getInputs();
-        if (!range) return;
-        const diff = minutes * 60 * 1000;
-        const newStart = new Date(range.start.getTime() + diff);
-        const newEnd = new Date(range.end.getTime() + diff);
-        setInputs(newStart, newEnd);
-        loadChart();
-    }
-
-    function updateFromInputs() {
-        loadChart();
-    }
-
-    function changeGraphMode(mode) {
-        currentGraphMode = mode;
-        loadChart();
-    }
-
-    // Initialize
-    window.addEventListener('load', () => {
-        const urlParams = VaporTrail.getTimeParamsFromURL();
-        if (urlParams) {
-            setInputs(urlParams.start, urlParams.end);
-            loadChart(true, urlParams);
-        } else {
-            setRange('1h');
+        if (s >= MONTH) {
+            const months = s / MONTH;
+            return Math.abs(months - Math.round(months)) < 0.01
+                ? `${Math.round(months)}mo`
+                : `${months.toFixed(1)}mo`;
         }
-    });
+        return VaporTrail.formatDurationSeconds(s);
+    }
 
-    async function loadChart(enableAnimation = true, explicitRange = null) {
-        const range = explicitRange || getInputs();
-        if (!range) return;
+    function renderRetentionSummary() {
+        if (!retentionSummaryEl) return;
+        const rawPolicies = retentionSummaryEl.getAttribute('data-retention-policies') || '';
+        let policies = [];
+        try {
+            const parsed = JSON.parse(rawPolicies);
+            if (Array.isArray(parsed)) {
+                policies = parsed.filter(
+                    (p) => p && Number.isFinite(Number(p.window)) && Number(p.window) >= 0 && Number.isFinite(Number(p.retention)) && Number(p.retention) > 0
+                );
+            }
+        } catch (_err) {
+            policies = [];
+        }
 
-        VaporTrail.updateURLTimeParams(range.start, range.end);
-
-        // 1. Fetch Aggregated Data (Always)
-        const aggUrl = '/api/results/' + targetID + '?start=' + range.start.toISOString() + '&end=' + range.end.toISOString();
-        const aggRes = await fetch(aggUrl);
-        if (!aggRes.ok) {
-            console.error("Failed to load aggregated data", aggRes.status);
+        if (policies.length === 0) {
+            retentionSummaryEl.textContent = 'None configured';
+            retentionSummaryEl.classList.add('text-body-secondary');
             return;
         }
-        const aggData = (await aggRes.json()) || [];
 
-        let rawData = [];
-        const showRaw = document.getElementById('show-raw').checked;
+        policies.sort((a, b) => Number(a.window) - Number(b.window));
+        const parts = policies.map((p) => {
+            const winLabel = VaporTrail.formatDurationSeconds(Number(p.window));
+            const retLabel = formatRetentionDuration(Number(p.retention));
+            return `${winLabel}: ${retLabel}`;
+        });
+        retentionSummaryEl.textContent = parts.join(' \u00b7 ');
+    }
 
-        // 2. Fetch Raw Data (If checked)
-        if (showRaw) {
-            const rawUrl = aggUrl + '&raw=true';
-            const rawRes = await fetch(rawUrl);
-            if (!rawRes.ok) {
-                if (rawRes.status === 400) {
-                    const msg = await rawRes.text();
-                    alert(msg);
-                    document.getElementById('show-raw').checked = false;
-                } else {
-                    console.error("Failed to load raw data", rawRes);
-                }
-            } else {
-                rawData = (await rawRes.json()) || [];
-            }
+    function formatLossPct(pct) {
+        if (pct === null || pct === undefined || !Number.isFinite(Number(pct))) return '—';
+        const val = Number(pct);
+        if (val > 0 && val < 0.1) return `${val.toFixed(2)}%`;
+        return `${val.toFixed(1)}%`;
+    }
+
+    function updateRawTruncatedBanner(visible) {
+        if (rawTruncatedBannerEl) {
+            rawTruncatedBannerEl.hidden = !visible;
+        }
+    }
+
+    function updateKPICards(stats, chartMeta) {
+        const s = stats || { hasData: false };
+        const yClipped = Boolean(chartMeta && chartMeta.yClipped);
+
+        kpiMedianEl.textContent = s.medianMs !== null && s.medianMs !== undefined
+            ? VaporTrail.formatLatencyMs(s.medianMs)
+            : '—';
+        kpiMinEl.textContent = s.minMs !== null && s.minMs !== undefined
+            ? `Min: ${VaporTrail.formatLatencyMs(s.minMs)}`
+            : 'Min: —';
+
+        kpiP95El.textContent = s.p95Ms !== null && s.p95Ms !== undefined
+            ? VaporTrail.formatLatencyMs(s.p95Ms)
+            : '—';
+        kpiP99El.textContent = s.p99Ms !== null && s.p99Ms !== undefined
+            ? `P99: ${VaporTrail.formatLatencyMs(s.p99Ms)}`
+            : 'P99: —';
+
+        kpiMaxEl.textContent = s.maxMs !== null && s.maxMs !== undefined
+            ? VaporTrail.formatLatencyMs(s.maxMs)
+            : '—';
+        kpiYCappedBadgeEl.hidden = !yClipped;
+        if (yClipped) {
+            kpiMaxNoteEl.textContent = chartMeta.suggestedYMax !== undefined
+                ? `Chart Y-capped at ${VaporTrail.formatLatencyMs(chartMeta.suggestedYMax)}`
+                : 'Chart Y-axis capped';
+        } else if (s.maxMs !== null && s.maxMs !== undefined) {
+            kpiMaxNoteEl.textContent = 'Full peak visible';
+        } else {
+            kpiMaxNoteEl.textContent = 'Peak latency';
         }
 
-        const canvas = document.getElementById('chart');
+        kpiLossEl.classList.remove('text-success-emphasis', 'text-warning-emphasis', 'text-danger-emphasis');
+        if (s.hasData) {
+            kpiLossEl.textContent = formatLossPct(s.lossPct);
+            if (s.lossPct >= 5) {
+                kpiLossEl.classList.add('text-danger-emphasis');
+            } else if (s.lossPct > 0) {
+                kpiLossEl.classList.add('text-warning-emphasis');
+            } else {
+                kpiLossEl.classList.add('text-success-emphasis');
+            }
+            kpiCountsEl.textContent = `Success: ${s.totalProbes.toLocaleString()} / Timeout: ${s.totalTimeouts.toLocaleString()}`;
+        } else {
+            kpiLossEl.textContent = '—';
+            kpiCountsEl.textContent = 'Success: — / Timeout: —';
+        }
+
+        if (s.windowSeconds !== null && s.windowSeconds !== undefined && Number.isFinite(Number(s.windowSeconds))) {
+            kpiBucketBadgeEl.textContent = `${VaporTrail.formatDurationSeconds(s.windowSeconds)} buckets`;
+            kpiBucketBadgeEl.hidden = false;
+        } else {
+            kpiBucketBadgeEl.textContent = '';
+            kpiBucketBadgeEl.hidden = true;
+        }
+    }
+
+    function updateLegendBar(state, stats, chartMeta, rawTruncated) {
+        const yClipped = Boolean(chartMeta && chartMeta.yClipped);
+        const canCapAgain = Boolean(
+            state.mode === 'heatmap' &&
+            !state.logScale &&
+            state.uncapY &&
+            chartMeta &&
+            chartMeta.suggestedYMax !== undefined &&
+            chartMeta.maxObserved > chartMeta.suggestedYMax
+        );
+
+        VaporTrail.renderChartLegend(legendEl, {
+            mode: state.mode,
+            multiTarget: false,
+            windowSeconds: stats ? stats.windowSeconds : null,
+            yClipped: yClipped,
+            maxObservedMs: chartMeta ? chartMeta.maxObserved : null,
+            showRaw: Boolean(state.showRaw),
+            rawTruncated: Boolean(state.showRaw && rawTruncated)
+        });
+
+        if (yClipped) {
+            btnToggleUncapY.textContent = 'Show Full Y-Axis';
+            btnToggleUncapY.className = 'btn btn-sm py-0 px-2 text-warning-emphasis bg-warning-subtle border border-warning-subtle';
+            btnToggleUncapY.setAttribute('aria-pressed', 'false');
+            yClipActionEl.hidden = false;
+        } else if (canCapAgain) {
+            btnToggleUncapY.textContent = 'Cap Y-Axis (P95)';
+            btnToggleUncapY.className = 'btn btn-outline-secondary btn-sm py-0 px-2';
+            btnToggleUncapY.setAttribute('aria-pressed', 'true');
+            yClipActionEl.hidden = false;
+        } else {
+            yClipActionEl.hidden = true;
+        }
+    }
+
+    function renderChart(state, aggData, rawData, rawTruncated, animate) {
+        const hiddenLabels = chartInstance ? VaporTrail.getHiddenLabels(chartInstance) : [];
         if (chartInstance) {
             chartInstance.destroy();
+            chartInstance = null;
         }
 
-        const useLogScale = document.getElementById('log-scale').checked;
-        const tooltipEl = document.getElementById('tooltip-overlay');
+        const stats = VaporTrail.computeSummaryStats(aggData);
+        let chartMeta = { yClipped: false, suggestedYMax: undefined, maxObserved: null };
+        let metaApplied = false;
 
         chartInstance = VaporTrail.renderLatencyChart({
-            canvas: canvas,
+            canvas: canvasEl,
             data: aggData,
-            range: range,
-            mode: currentGraphMode,
-            useLogScale: useLogScale,
-            rawData: rawData,
+            range: { start: state.start, end: state.end },
+            mode: state.mode,
+            useLogScale: state.logScale,
+            uncapY: state.uncapY,
+            rawData: state.showRaw ? rawData : [],
             tooltipEl: tooltipEl,
-            animate: enableAnimation,
+            hiddenLabels: hiddenLabels,
+            animate: animate,
+            onMetaUpdate: function (meta) {
+                if (meta) {
+                    chartMeta = meta;
+                }
+                metaApplied = true;
+                updateKPICards(stats, chartMeta);
+                updateLegendBar(state, stats, chartMeta, rawTruncated);
+            },
             onZoomComplete: function (start, end) {
-                setInputs(start, end);
-                loadChart(false, { start, end });
+                toolbar.setRange(start, end, {
+                    activePreset: null,
+                    pushHistory: false,
+                    replaceHistory: true,
+                    notify: true,
+                    reason: 'zoom',
+                    animate: false
+                });
             }
         });
+
+        if (!metaApplied) {
+            updateKPICards(stats, chartMeta);
+            updateLegendBar(state, stats, chartMeta, rawTruncated);
+        }
     }
+
+    function getRangeKey(start, end) {
+        return `${start.toISOString()}|${end.toISOString()}`;
+    }
+
+    function isAbortError(err) {
+        return Boolean(err && (err.name === 'AbortError' || err.code === 20));
+    }
+
+    async function loadChart(state, changeMeta = {}) {
+        if (!state || !state.start || !state.end) return;
+
+        const reason = changeMeta.reason || 'init';
+        const animate = changeMeta.animate !== undefined ? Boolean(changeMeta.animate) : true;
+        const rangeKey = getRangeKey(state.start, state.end);
+
+        // Reuse cached range data for display-only toggles when required datasets are already present.
+        const isDisplayOnlyReason = reason === 'mode' || reason === 'option';
+        if (
+            isDisplayOnlyReason &&
+            lastFetched &&
+            lastFetched.rangeKey === rangeKey &&
+            (!state.showRaw || lastFetched.hasRaw)
+        ) {
+            requestGuard.abort('graph-data');
+            VaporTrailUI.setChartLoading(chartWrapperEl, false);
+            updateRawTruncatedBanner(Boolean(state.showRaw && lastFetched.rawTruncated));
+            renderChart(state, lastFetched.aggData, lastFetched.rawData, lastFetched.rawTruncated, animate);
+            return;
+        }
+
+        const { signal, token } = requestGuard.next('graph-data');
+        VaporTrailUI.clearInlineAlert(errorAlertEl);
+        errorAlertEl.hidden = true;
+        if (!state.showRaw) {
+            updateRawTruncatedBanner(false);
+        }
+        VaporTrailUI.setChartLoading(chartWrapperEl, true);
+
+        const baseUrl =
+            '/api/results/' +
+            encodeURIComponent(String(targetID)) +
+            '?start=' +
+            encodeURIComponent(state.start.toISOString()) +
+            '&end=' +
+            encodeURIComponent(state.end.toISOString());
+
+        try {
+            const aggPromise = fetch(baseUrl, { signal });
+            const rawPromise = state.showRaw
+                ? fetch(baseUrl + '&raw=true', { signal })
+                : Promise.resolve(null);
+
+            const [aggRes, rawRes] = await Promise.all([aggPromise, rawPromise]);
+
+            if (!requestGuard.isCurrent('graph-data', token)) {
+                return;
+            }
+
+            if (!aggRes.ok) {
+                const detail = (await aggRes.text().catch(() => '')).trim();
+                if (!requestGuard.isCurrent('graph-data', token)) {
+                    return;
+                }
+                updateRawTruncatedBanner(false);
+                const errMsg = detail
+                    ? `Failed to load chart data (HTTP ${aggRes.status}): ${detail}`
+                    : `Failed to load chart data (HTTP ${aggRes.status}).`;
+                VaporTrailUI.showInlineAlert(errorAlertEl, errMsg, {
+                    variant: 'danger',
+                    title: 'Error:'
+                });
+                return;
+            }
+
+            const aggJsonPromise = aggRes.json();
+            const rawJsonPromise = rawRes && rawRes.ok
+                ? rawRes.json()
+                : Promise.resolve(null);
+
+            const [aggParsed, rawParsed] = await Promise.all([aggJsonPromise, rawJsonPromise]);
+
+            if (!requestGuard.isCurrent('graph-data', token)) {
+                return;
+            }
+
+            const aggData = Array.isArray(aggParsed) ? aggParsed : [];
+            let rawData = [];
+            let rawTruncated = false;
+            let hasRaw = false;
+
+            if (state.showRaw && rawRes) {
+                if (!rawRes.ok) {
+                    const rawDetail = (await rawRes.text().catch(() => '')).trim();
+                    if (!requestGuard.isCurrent('graph-data', token)) {
+                        return;
+                    }
+                    const rawMsg = rawDetail
+                        ? `Could not load raw probe timings (HTTP ${rawRes.status}): ${rawDetail}`
+                        : `Could not load raw probe timings (HTTP ${rawRes.status}). Showing aggregated data only.`;
+                    VaporTrailUI.showInlineAlert(errorAlertEl, rawMsg, {
+                        variant: 'warning',
+                        title: 'Raw Timings Unavailable:'
+                    });
+                } else {
+                    rawData = Array.isArray(rawParsed) ? rawParsed : [];
+                    hasRaw = true;
+                    const truncHeader = rawRes.headers.get('X-VaporTrail-Raw-Truncated');
+                    rawTruncated = truncHeader === 'true' || (truncHeader === null && rawData.length >= 1000);
+                }
+            }
+
+            lastFetched = {
+                rangeKey,
+                aggData,
+                rawData,
+                hasRaw,
+                rawTruncated
+            };
+
+            updateRawTruncatedBanner(Boolean(state.showRaw && rawTruncated));
+            renderChart(state, aggData, rawData, rawTruncated, animate);
+        } catch (err) {
+            if (isAbortError(err) || !requestGuard.isCurrent('graph-data', token)) {
+                return;
+            }
+            updateRawTruncatedBanner(false);
+            const message = err && err.message
+                ? `Failed to fetch latency data: ${err.message}`
+                : 'Failed to fetch latency data. Please try again.';
+            VaporTrailUI.showInlineAlert(errorAlertEl, message, {
+                variant: 'danger',
+                title: 'Network Error:'
+            });
+        } finally {
+            if (requestGuard.isCurrent('graph-data', token)) {
+                VaporTrailUI.setChartLoading(chartWrapperEl, false);
+            }
+        }
+    }
+
+    function init() {
+        renderRetentionSummary();
+
+        toolbar = VaporTrailUI.createTimeToolbar(toolbarEl, {
+            idPrefix: 'graph-tb',
+            presets: ['1h', '6h', '24h', '7d', '30d'],
+            defaultPreset: '1h',
+            showGraphMode: true,
+            showLogScale: true,
+            showUncapY: true,
+            showRawToggle: true,
+            showAutoRefresh: true,
+            syncURL: true,
+            onChange: function (state, meta) {
+                loadChart(state, meta);
+            }
+        });
+
+        if (btnToggleUncapY) {
+            btnToggleUncapY.addEventListener('click', () => {
+                if (!toolbar) return;
+                const current = toolbar.getState();
+                toolbar.setOption('uncapY', !current.uncapY);
+            });
+        }
+
+        loadChart(toolbar.getState(), { reason: 'init', animate: true });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
+})();
 </script>
 {{template "footer" .}}
