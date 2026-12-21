@@ -129,6 +129,11 @@ func TestChartsJSFeaturesAndFixes(t *testing.T) {
 		{"URL pushState backward compat", `window.history.pushState`},
 		{"legend interaction hint", `Ctrl+scroll or Shift+drag to zoom`},
 		{"Bootstrap theme CSS vars in legend", `var(--bs-`},
+		{"proportional timeout wash max alpha", `TIMEOUT_WASH_MAX_ALPHA`},
+		{"timeout wash min alpha cutoff", `TIMEOUT_WASH_MIN_ALPHA`},
+		{"timeout top stripe minimum loss ratio", `TIMEOUT_STRIPE_MIN_RATIO`},
+		{"timeout line marker minimum loss ratio", `TIMEOUT_MARKER_MIN_RATIO`},
+		{"proportional top stripe opacity", `ctx.globalAlpha = Math.max(0, Math.min(1, stripe.timeoutPct))`},
 	}
 
 	for _, tc := range requiredSnippets {
@@ -137,6 +142,10 @@ func TestChartsJSFeaturesAndFixes(t *testing.T) {
 				t.Errorf("vaportrail-charts.js missing %s (%q)", tc.name, tc.snippet)
 			}
 		})
+	}
+
+	if strings.Contains(src, "0.08 + 0.37") {
+		t.Errorf("vaportrail-charts.js must not use a non-zero 0.08 background wash floor for tiny packet loss")
 	}
 }
 

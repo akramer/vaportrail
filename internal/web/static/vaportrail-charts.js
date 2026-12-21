@@ -42,6 +42,13 @@ const VaporTrail = (function () {
     const TIMEOUT_COLOR_FILL = 'rgba(220, 53, 69, 0.45)';
     const TIMEOUT_COLOR_BORDER = 'rgba(220, 53, 69, 0.85)';
     const TIMEOUT_COLOR_SOLID = '#dc3545';
+    // Strictly proportional timeout shading (no non-zero alpha floor) so tiny normal
+    // packet loss in large aggregated buckets (e.g. 0.05% in 1h/1d rollups) does not
+    // tint the chart red, while heavier loss scales smoothly up to TIMEOUT_WASH_MAX_ALPHA.
+    const TIMEOUT_WASH_MAX_ALPHA = 0.55;
+    const TIMEOUT_WASH_MIN_ALPHA = 0.005;
+    const TIMEOUT_STRIPE_MIN_RATIO = 0.01;
+    const TIMEOUT_MARKER_MIN_RATIO = 0.05;
     const RAW_SCATTER_FILL = '#f59e0b';
     const RAW_SCATTER_BORDER = '#92400e';
 
@@ -415,6 +422,15 @@ const VaporTrail = (function () {
         return total > 0 ? (t / total) * 100 : 0;
     }
 
+    function getBucketTimeoutRatio(d) {
+        if (!d) return 0;
+        const probes = Number(d.ProbeCount) || 0;
+        const timeouts = Number(d.TimeoutCount) || 0;
+        const total = probes + timeouts;
+        if (total <= 0 || timeouts <= 0) return 0;
+        return Math.max(0, Math.min(1, timeouts / total));
+    }
+
     /**
      * Calculate suggested Y-axis max from P95 values
      * Uses 95th percentile of P95 values with 10% headroom
@@ -765,9 +781,8 @@ const VaporTrail = (function () {
                     const d = (point && point.originalData) || (fallbackData ? fallbackData[i] : null);
                     if (!d) return;
 
-                    const total = (d.ProbeCount || 0) + (d.TimeoutCount || 0);
-                    if (total === 0 || !d.TimeoutCount) return;
-                    const timeoutPct = Math.max(0, Math.min(1, d.TimeoutCount / total));
+                    const timeoutPct = getBucketTimeoutRatio(d);
+                    if (timeoutPct <= 0) return;
 
                     const span = computeBucketPixelSpan(xScale, point, bar);
                     if (!span || !Number.isFinite(span.x) || !Number.isFinite(span.width) || span.width <= 0) return;
@@ -780,12 +795,15 @@ const VaporTrail = (function () {
                         bucketWashes.set(bucketKey, { x: span.x, width: span.width, timeoutPct });
                     }
 
-                    topStripes.push({
-                        dsIndex,
-                        x: span.x,
-                        width: Math.max(1, span.width),
-                        color: isMulti ? getSeriesColor(dsIndex).hex : TIMEOUT_COLOR_SOLID
-                    });
+                    if (timeoutPct >= TIMEOUT_STRIPE_MIN_RATIO) {
+                        topStripes.push({
+                            dsIndex,
+                            x: span.x,
+                            width: Math.max(1, span.width),
+                            color: isMulti ? getSeriesColor(dsIndex).hex : TIMEOUT_COLOR_SOLID,
+                            timeoutPct
+                        });
+                    }
                 });
             }
 
@@ -804,9 +822,10 @@ const VaporTrail = (function () {
                 ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
                 ctx.clip();
 
-                // Draw capped crimson background washes behind bars (alpha in [0.08, 0.45])
+                // Strictly proportional crimson wash (zero floor) capped at TIMEOUT_WASH_MAX_ALPHA
                 for (const wash of collected.bucketWashes.values()) {
-                    const alpha = Math.min(0.45, 0.08 + 0.37 * wash.timeoutPct);
+                    const alpha = wash.timeoutPct * TIMEOUT_WASH_MAX_ALPHA;
+                    if (alpha < TIMEOUT_WASH_MIN_ALPHA) continue;
                     ctx.fillStyle = `rgba(220, 53, 69, ${alpha.toFixed(3)})`;
                     ctx.fillRect(wash.x, chartArea.top, wash.width, chartArea.bottom - chartArea.top);
                 }
@@ -823,12 +842,13 @@ const VaporTrail = (function () {
                 ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
                 ctx.clip();
 
-                // Draw crisp 4px top indicator stripes on top of bars (stacked per target index in multi-target mode)
+                // Draw proportional-opacity 4px top indicator stripes only for >= 1% loss
                 const stripeHeight = 4;
                 const stripePitch = 5;
                 for (const stripe of collected.topStripes) {
                     const yPos = collected.isMulti ? (chartArea.top + stripe.dsIndex * stripePitch) : chartArea.top;
                     if (yPos + stripeHeight > chartArea.bottom) continue;
+                    ctx.globalAlpha = Math.max(0, Math.min(1, stripe.timeoutPct));
                     ctx.fillStyle = stripe.color;
                     ctx.fillRect(stripe.x, yPos, stripe.width, stripeHeight);
                 }
@@ -840,8 +860,8 @@ const VaporTrail = (function () {
 
     /**
      * Create packet loss overlay plugin for Multi-Target Line Charts:
-     * Draws capped crimson wash, stacked 4px per-target top loss stripes,
-     * and hollow red markers for 100% timeout buckets where lines break (y === null)
+     * Draws strictly proportional crimson wash, proportional 4px per-target top loss stripes
+     * for >= 1% loss, and hollow red markers for 100% timeout buckets where lines break (y === null)
      */
     function createLineTimeoutPlugin() {
         const collectLineTimeouts = (chart) => {
@@ -859,11 +879,9 @@ const VaporTrail = (function () {
 
                 (dataset.data || []).forEach((point) => {
                     const d = point && point.originalData;
-                    if (!d) return;
-                    const total = (d.ProbeCount || 0) + (d.TimeoutCount || 0);
-                    if (total === 0 || !d.TimeoutCount) return;
+                    const timeoutPct = getBucketTimeoutRatio(d);
+                    if (timeoutPct <= 0) return;
 
-                    const timeoutPct = Math.max(0, Math.min(1, d.TimeoutCount / total));
                     const span = computeBucketPixelSpan(xScale, point, null);
                     if (!span || !Number.isFinite(span.x) || !Number.isFinite(span.width) || span.width <= 0) return;
 
@@ -875,12 +893,15 @@ const VaporTrail = (function () {
                         bucketWashes.set(bucketKey, { x: span.x, width: span.width, timeoutPct });
                     }
 
-                    topStripes.push({
-                        dsIndex,
-                        x: span.x,
-                        width: Math.max(1, span.width),
-                        color: getSeriesColor(dsIndex).hex
-                    });
+                    if (timeoutPct >= TIMEOUT_STRIPE_MIN_RATIO) {
+                        topStripes.push({
+                            dsIndex,
+                            x: span.x,
+                            width: Math.max(1, span.width),
+                            color: getSeriesColor(dsIndex).hex,
+                            timeoutPct
+                        });
+                    }
                 });
             });
 
@@ -900,7 +921,8 @@ const VaporTrail = (function () {
                 ctx.clip();
 
                 for (const wash of collected.bucketWashes.values()) {
-                    const alpha = Math.min(0.45, 0.08 + 0.37 * wash.timeoutPct);
+                    const alpha = wash.timeoutPct * TIMEOUT_WASH_MAX_ALPHA;
+                    if (alpha < TIMEOUT_WASH_MIN_ALPHA) continue;
                     ctx.fillStyle = `rgba(220, 53, 69, ${alpha.toFixed(3)})`;
                     ctx.fillRect(wash.x, chartArea.top, wash.width, chartArea.bottom - chartArea.top);
                 }
@@ -919,16 +941,18 @@ const VaporTrail = (function () {
                 ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
                 ctx.clip();
 
-                // Draw crisp 4px per-target top loss stripes above lines
+                // Draw proportional-opacity 4px per-target top loss stripes above lines (only >= 1% loss)
                 if (collected && collected.topStripes.length > 0) {
                     const stripeHeight = 4;
                     const stripePitch = 5;
                     for (const stripe of collected.topStripes) {
                         const yPos = chartArea.top + stripe.dsIndex * stripePitch;
                         if (yPos + stripeHeight > chartArea.bottom) continue;
+                        ctx.globalAlpha = Math.max(0, Math.min(1, stripe.timeoutPct));
                         ctx.fillStyle = stripe.color;
                         ctx.fillRect(stripe.x, yPos, stripe.width, stripeHeight);
                     }
+                    ctx.globalAlpha = 1;
                 }
 
                 // Draw hollow red-ringed markers along bottom edge for 100%-timeout points (where y is null)
@@ -2232,7 +2256,7 @@ const VaporTrail = (function () {
 
         const linePointRadius = (points, highlightTimeouts) => (context) => {
             const raw = context.raw;
-            if (highlightTimeouts && raw && raw.originalData && (raw.originalData.TimeoutCount || 0) > 0) {
+            if (highlightTimeouts && raw && getBucketTimeoutRatio(raw.originalData) >= TIMEOUT_MARKER_MIN_RATIO) {
                 return 4;
             }
             if (!points || points.length <= 1) return 3;
@@ -2285,21 +2309,21 @@ const VaporTrail = (function () {
                     pointHoverRadius: 5,
                     pointBackgroundColor: function (context) {
                         const raw = context.raw;
-                        if (raw && raw.originalData && (raw.originalData.TimeoutCount || 0) > 0) {
+                        if (raw && getBucketTimeoutRatio(raw.originalData) >= TIMEOUT_MARKER_MIN_RATIO) {
                             return getThemeColors().pointHollowBg;
                         }
                         return seriesColor.hex;
                     },
                     pointBorderColor: function (context) {
                         const raw = context.raw;
-                        if (raw && raw.originalData && (raw.originalData.TimeoutCount || 0) > 0) {
+                        if (raw && getBucketTimeoutRatio(raw.originalData) >= TIMEOUT_MARKER_MIN_RATIO) {
                             return TIMEOUT_COLOR_SOLID;
                         }
                         return seriesColor.hex;
                     },
                     pointBorderWidth: function (context) {
                         const raw = context.raw;
-                        if (raw && raw.originalData && (raw.originalData.TimeoutCount || 0) > 0) {
+                        if (raw && getBucketTimeoutRatio(raw.originalData) >= TIMEOUT_MARKER_MIN_RATIO) {
                             return 2;
                         }
                         return 1;

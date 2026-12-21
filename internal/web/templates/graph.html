@@ -258,7 +258,7 @@
             kpiLossEl.textContent = formatLossPct(s.lossPct);
             if (s.lossPct >= 5) {
                 kpiLossEl.classList.add('text-danger-emphasis');
-            } else if (s.lossPct > 0) {
+            } else if (s.lossPct >= 1) {
                 kpiLossEl.classList.add('text-warning-emphasis');
             } else {
                 kpiLossEl.classList.add('text-success-emphasis');

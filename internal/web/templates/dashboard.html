@@ -818,13 +818,13 @@
 
             const effectiveLoss = stats.latestLossPct !== null ? stats.latestLossPct : stats.lossPct;
             let status = 'ok';
-            let statusText = 'Healthy (0.0% packet loss)';
+            let statusText = `Healthy (${effectiveLoss.toFixed(1)}% latest, ${stats.lossPct.toFixed(1)}% overall loss)`;
             if (effectiveLoss >= 10) {
                 status = 'error';
                 statusText = `High packet loss (${effectiveLoss.toFixed(1)}% latest, ${stats.lossPct.toFixed(1)}% overall)`;
-            } else if (effectiveLoss > 0 || stats.lossPct >= 1) {
+            } else if (effectiveLoss >= 1 || stats.lossPct >= 1) {
                 status = 'warn';
-                statusText = `Packet loss detected (${effectiveLoss.toFixed(1)}% latest, ${stats.lossPct.toFixed(1)}% overall)`;
+                statusText = `Elevated packet loss (${effectiveLoss.toFixed(1)}% latest, ${stats.lossPct.toFixed(1)}% overall)`;
             }
 
             if (dotEl) {
@@ -845,7 +845,7 @@
                 lossEl.className = 'vt-kpi-value';
                 if (stats.lossPct >= 10) {
                     lossEl.classList.add('text-danger');
-                } else if (stats.lossPct > 0) {
+                } else if (stats.lossPct >= 1) {
                     lossEl.classList.add('text-warning-emphasis');
                 }
             }
