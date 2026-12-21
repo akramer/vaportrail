@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -58,67 +59,136 @@ type Server struct {
 	templates *template.Template
 }
 
+func formatByteSize(b int64) string {
+	const unit = 1024
+	if b < unit {
+		return fmt.Sprintf("%d B", b)
+	}
+	div, exp := int64(unit), 0
+	for n := b / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
+}
+
+func formatDurationSeconds(v any) string {
+	var seconds int64
+	switch x := v.(type) {
+	case int:
+		seconds = int64(x)
+	case int64:
+		seconds = x
+	case int32:
+		seconds = int64(x)
+	case uint:
+		seconds = int64(x)
+	case uint64:
+		seconds = int64(x)
+	default:
+		return "-"
+	}
+	if seconds <= 0 {
+		return "-"
+	}
+	const (
+		minute = 60
+		hour   = 60 * minute
+		day    = 24 * hour
+		month  = 30 * day
+		year   = 365 * day
+	)
+	switch {
+	case seconds >= year:
+		years := float64(seconds) / float64(year)
+		if years == float64(int(years)) {
+			return fmt.Sprintf("%dy", int(years))
+		}
+		return fmt.Sprintf("%.1fy", years)
+	case seconds >= month:
+		months := float64(seconds) / float64(month)
+		if months == float64(int(months)) {
+			return fmt.Sprintf("%dmo", int(months))
+		}
+		return fmt.Sprintf("%.1fmo", months)
+	case seconds >= day:
+		days := float64(seconds) / float64(day)
+		if days == float64(int(days)) {
+			return fmt.Sprintf("%dd", int(days))
+		}
+		return fmt.Sprintf("%.1fd", days)
+	case seconds >= hour:
+		hours := float64(seconds) / float64(hour)
+		if hours == float64(int(hours)) {
+			return fmt.Sprintf("%dh", int(hours))
+		}
+		return fmt.Sprintf("%.1fh", hours)
+	case seconds >= minute:
+		mins := float64(seconds) / float64(minute)
+		if mins == float64(int(mins)) {
+			return fmt.Sprintf("%dm", int(mins))
+		}
+		return fmt.Sprintf("%.1fm", mins)
+	default:
+		return fmt.Sprintf("%ds", seconds)
+	}
+}
+
+func formatInt(v any) string {
+	var n int64
+	switch x := v.(type) {
+	case int:
+		n = int64(x)
+	case int64:
+		n = x
+	case int32:
+		n = int64(x)
+	case int16:
+		n = int64(x)
+	case int8:
+		n = int64(x)
+	case uint:
+		return formatIntDigits(strconv.FormatUint(uint64(x), 10))
+	case uint64:
+		return formatIntDigits(strconv.FormatUint(x, 10))
+	case uint32:
+		return formatIntDigits(strconv.FormatUint(uint64(x), 10))
+	default:
+		return fmt.Sprintf("%v", v)
+	}
+	s := strconv.FormatInt(n, 10)
+	if strings.HasPrefix(s, "-") {
+		return "-" + formatIntDigits(s[1:])
+	}
+	return formatIntDigits(s)
+}
+
+func formatIntDigits(digits string) string {
+	if len(digits) <= 3 {
+		return digits
+	}
+	var b strings.Builder
+	b.Grow(len(digits) + (len(digits)-1)/3)
+	rem := len(digits) % 3
+	if rem > 0 {
+		b.WriteString(digits[:rem])
+		b.WriteByte(',')
+	}
+	for i := rem; i < len(digits); i += 3 {
+		if i > rem {
+			b.WriteByte(',')
+		}
+		b.WriteString(digits[i : i+3])
+	}
+	return b.String()
+}
+
 func New(cfg *config.ServerConfig, database *db.DB, sched *scheduler.Scheduler) *Server {
 	funcMap := template.FuncMap{
-		"byteSize": func(b int64) string {
-			const unit = 1024
-			if b < unit {
-				return fmt.Sprintf("%d B", b)
-			}
-			div, exp := int64(unit), 0
-			for n := b / unit; n >= unit; n /= unit {
-				div *= unit
-				exp++
-			}
-			return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
-		},
-		"formatDuration": func(seconds int64) string {
-			if seconds <= 0 {
-				return "-"
-			}
-			const (
-				minute = 60
-				hour   = 60 * minute
-				day    = 24 * hour
-				month  = 30 * day
-				year   = 365 * day
-			)
-			switch {
-			case seconds >= year:
-				years := float64(seconds) / float64(year)
-				if years == float64(int(years)) {
-					return fmt.Sprintf("%dy", int(years))
-				}
-				return fmt.Sprintf("%.1fy", years)
-			case seconds >= month:
-				months := float64(seconds) / float64(month)
-				if months == float64(int(months)) {
-					return fmt.Sprintf("%dmo", int(months))
-				}
-				return fmt.Sprintf("%.1fmo", months)
-			case seconds >= day:
-				days := float64(seconds) / float64(day)
-				if days == float64(int(days)) {
-					return fmt.Sprintf("%dd", int(days))
-				}
-				return fmt.Sprintf("%.1fd", days)
-			case seconds >= hour:
-				hours := float64(seconds) / float64(hour)
-				if hours == float64(int(hours)) {
-					return fmt.Sprintf("%dh", int(hours))
-				}
-				return fmt.Sprintf("%.1fh", hours)
-			case seconds >= minute:
-				mins := float64(seconds) / float64(minute)
-				if mins == float64(int(mins)) {
-					return fmt.Sprintf("%dm", int(mins))
-				}
-				return fmt.Sprintf("%.1fm", mins)
-			default:
-				return fmt.Sprintf("%ds", seconds)
-			}
-		},
-		"printf": fmt.Sprintf,
+		"byteSize":       formatByteSize,
+		"formatDuration": formatDurationSeconds,
+		"formatInt":      formatInt,
+		"printf":         fmt.Sprintf,
 	}
 
 	tmpl, err := template.New("").Funcs(funcMap).ParseFS(templatesJS, "templates/*.html")
@@ -671,67 +741,223 @@ type StatusPageData struct {
 	RawStats      *db.RawStats
 	Timings       StatusPageTimings
 	CleanupReport *db.OrphanedDataCleanupReport
+	StatusError   string
 }
 
 func (s StatusPageData) DBSizeString() string {
-	const unit = 1024
-	if s.DBSize < unit {
-		return fmt.Sprintf("%d B", s.DBSize)
+	return formatByteSize(s.DBSize)
+}
+
+func (s StatusPageData) ReclaimableBytes() int64 {
+	if s.FreelistCount <= 0 || s.PageSize <= 0 {
+		return 0
 	}
-	div, exp := int64(unit), 0
-	for n := s.DBSize / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
+	return s.FreelistCount * s.PageSize
+}
+
+type statusTimingsJSON struct {
+	DBSize        string `json:"dbSize"`
+	PageCount     string `json:"pageCount"`
+	PageSize      string `json:"pageSize"`
+	FreelistCount string `json:"freelistCount"`
+	TDigestStats  string `json:"tdigestStats"`
+	RawStats      string `json:"rawStats"`
+}
+
+type statusCleanupJSONResponse struct {
+	Report           *db.OrphanedDataCleanupReport `json:"report"`
+	StatusError      string                        `json:"statusError"`
+	DBSizeString     string                        `json:"dbSizeString"`
+	PageCount        int64                         `json:"pageCount"`
+	PageSize         int64                         `json:"pageSize"`
+	FreelistCount    int64                         `json:"freelistCount"`
+	ReclaimableBytes int64                         `json:"reclaimableBytes"`
+	RawStats         *db.RawStats                  `json:"rawStats"`
+	TDigestStats     []db.TDigestStat              `json:"tdigestStats"`
+	StatsRefreshed   bool                          `json:"statsRefreshed"`
+	Timings          *statusTimingsJSON            `json:"timings,omitempty"`
+}
+
+func acceptsJSON(r *http.Request) bool {
+	var jsonQ, htmlQ float64
+	for _, header := range r.Header.Values("Accept") {
+		for _, part := range strings.Split(header, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			mediaType := part
+			q := 1.0
+			if semi := strings.IndexByte(part, ';'); semi >= 0 {
+				mediaType = strings.TrimSpace(part[:semi])
+				for _, param := range strings.Split(part[semi+1:], ";") {
+					param = strings.TrimSpace(param)
+					if strings.HasPrefix(strings.ToLower(param), "q=") {
+						if parsed, err := strconv.ParseFloat(strings.TrimSpace(param[2:]), 64); err == nil {
+							q = parsed
+						}
+					}
+				}
+			}
+			switch strings.ToLower(mediaType) {
+			case "application/json":
+				if q > jsonQ {
+					jsonQ = q
+				}
+			case "text/html":
+				if q > htmlQ {
+					htmlQ = q
+				}
+			}
+		}
 	}
-	return fmt.Sprintf("%.1f %ciB", float64(s.DBSize)/float64(div), "KMGTPE"[exp])
+	return jsonQ > 0 && jsonQ >= htmlQ
+}
+
+func defaultStatusPageData(report *db.OrphanedDataCleanupReport, statusErr string) StatusPageData {
+	return StatusPageData{
+		Name:          "System Status",
+		NeedsCharts:   false,
+		ActiveNav:     "status",
+		RawStats:      &db.RawStats{},
+		CleanupReport: report,
+		StatusError:   statusErr,
+	}
+}
+
+func (s *Server) renderStatusPage(w http.ResponseWriter, statusCode int, data StatusPageData) {
+	if data.RawStats == nil {
+		data.RawStats = &db.RawStats{}
+	}
+	var buf bytes.Buffer
+	if err := s.templates.ExecuteTemplate(&buf, "status.html", data); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(statusCode)
+	_, _ = w.Write(buf.Bytes())
+}
+
+func (s *Server) writeStatusErrorResponse(w http.ResponseWriter, r *http.Request, statusCode int, errMsg string, report *db.OrphanedDataCleanupReport) {
+	if acceptsJSON(r) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(statusCode)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": errMsg})
+		return
+	}
+
+	data, statsErr := s.statusPageData(report)
+	if statsErr != nil {
+		data = defaultStatusPageData(report, errMsg)
+	} else {
+		data.StatusError = errMsg
+	}
+	s.renderStatusPage(w, statusCode, data)
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	data, err := s.statusPageData(nil)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		statusCode := http.StatusInternalServerError
+		errMsg := "Failed to load system status: " + err.Error()
+		if isDatabaseBusyError(err) {
+			statusCode = http.StatusServiceUnavailable
+			errMsg = "Database is busy; status statistics could not be loaded. Try refreshing in a moment."
+		}
+		s.renderStatusPage(w, statusCode, defaultStatusPageData(nil, errMsg))
 		return
 	}
 
-	if err := s.templates.ExecuteTemplate(w, "status.html", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
+	s.renderStatusPage(w, http.StatusOK, data)
 }
 
 func (s *Server) handleStatusCleanupOrphanedData(w http.ResponseWriter, r *http.Request) {
+	wantJSON := acceptsJSON(r)
+
 	report, err := s.db.DeleteOrphanedData()
 	if err != nil {
 		if isDatabaseBusyError(err) {
-			http.Error(w, "Database is busy; no orphaned data was deleted. Try cleanup again in a moment.", http.StatusServiceUnavailable)
+			s.writeStatusErrorResponse(
+				w,
+				r,
+				http.StatusServiceUnavailable,
+				"Database is busy; no orphaned data was deleted. Try cleanup again in a moment.",
+				nil,
+			)
 			return
 		}
-		http.Error(w, "Failed to clean up orphaned data: "+err.Error(), http.StatusInternalServerError)
+		s.writeStatusErrorResponse(
+			w,
+			r,
+			http.StatusInternalServerError,
+			"Failed to clean up orphaned data: "+err.Error(),
+			nil,
+		)
 		return
 	}
 
+	statsRefreshed := true
 	data, err := s.statusPageData(report)
 	if err != nil {
 		if isDatabaseBusyError(err) {
+			statsRefreshed = false
 			if !report.StoppedEarly {
 				report.StoppedEarly = true
 				report.StopReason = "Cleanup completed, but the status statistics could not refresh because the database was busy."
 			}
-			data = StatusPageData{
-				Name:          "System Status",
-				NeedsCharts:   false,
-				ActiveNav:     "status",
-				RawStats:      &db.RawStats{},
-				CleanupReport: report,
-			}
+			data = defaultStatusPageData(report, "")
 		} else {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			errMsg := "Cleanup completed, but failed to refresh status statistics: " + err.Error()
+			if wantJSON {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": errMsg})
+				return
+			}
+			s.renderStatusPage(w, http.StatusInternalServerError, defaultStatusPageData(report, errMsg))
 			return
 		}
 	}
 
-	if err := s.templates.ExecuteTemplate(w, "status.html", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if wantJSON {
+		tdStats := data.TDigestStats
+		if tdStats == nil {
+			tdStats = []db.TDigestStat{}
+		}
+		rawStats := data.RawStats
+		if rawStats == nil {
+			rawStats = &db.RawStats{}
+		}
+		resp := statusCleanupJSONResponse{
+			Report:           report,
+			StatusError:      data.StatusError,
+			DBSizeString:     data.DBSizeString(),
+			PageCount:        data.PageCount,
+			PageSize:         data.PageSize,
+			FreelistCount:    data.FreelistCount,
+			ReclaimableBytes: data.ReclaimableBytes(),
+			RawStats:         rawStats,
+			TDigestStats:     tdStats,
+			StatsRefreshed:   statsRefreshed,
+		}
+		if statsRefreshed {
+			resp.Timings = &statusTimingsJSON{
+				DBSize:        data.Timings.DBSize.String(),
+				PageCount:     data.Timings.PageCount.String(),
+				PageSize:      data.Timings.PageSize.String(),
+				FreelistCount: data.Timings.FreelistCount.String(),
+				TDigestStats:  data.Timings.TDigestStats.String(),
+				RawStats:      data.Timings.RawStats.String(),
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(resp)
+		return
 	}
+
+	s.renderStatusPage(w, http.StatusOK, data)
 }
 
 func isDatabaseBusyError(err error) bool {

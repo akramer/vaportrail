@@ -2,132 +2,165 @@
 
 <div class="row mb-4">
     <div class="col">
-        <h1>System Status</h1>
+        <h1 class="h2 mb-1">System Status</h1>
+        <p class="text-body-secondary mb-0">Database storage metrics, rollup breakdown, and maintenance tools.</p>
     </div>
 </div>
 
-{{if .CleanupReport}}
-<div class="row mb-4">
-    <div class="col">
-        <div class="alert alert-info">
-            <h2 class="h5">Orphaned Data Cleanup Report</h2>
-            <p class="mb-2">
-                This batch found {{.CleanupReport.RawRowsFound}} raw data rows and
-                {{.CleanupReport.AggregatedRowsFound}} aggregated data rows.
-                Deleted {{.CleanupReport.RawRowsDeleted}} raw data rows and
-                {{.CleanupReport.AggregatedRowsDeleted}} aggregated data rows.
-            </p>
-            {{if .CleanupReport.MoreRemaining}}
-            <p class="mb-2">
-                The batch limit of {{.CleanupReport.BatchLimit}} rows was reached, so more orphaned data may remain.
-                Run cleanup again to continue.
-            </p>
-            {{end}}
-            {{if .CleanupReport.StoppedEarly}}
-            <p class="mb-2">
-                Cleanup stopped early: {{.CleanupReport.StopReason}} Run cleanup again to continue.
-            </p>
-            {{end}}
-            {{if or .CleanupReport.RawData .CleanupReport.AggregatedData}}
-            <div class="row">
-                <div class="col-md-6">
-                    <h3 class="h6">Raw Data Found In This Batch</h3>
-                    <table class="table table-sm mb-3">
-                        <thead>
-                            <tr>
-                                <th>Missing Target ID</th>
-                                <th>Rows</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {{range .CleanupReport.RawData}}
-                            <tr>
-                                <td>{{.TargetID}}</td>
-                                <td>{{.Count}}</td>
-                            </tr>
-                            {{else}}
-                            <tr>
-                                <td colspan="2">No orphaned raw data found.</td>
-                            </tr>
-                            {{end}}
-                        </tbody>
-                    </table>
+<div id="status-error-container" class="mb-4"{{if not .StatusError}} hidden{{end}}>
+    {{if .StatusError}}
+    <div class="alert alert-danger alert-dismissible fade show mb-0" role="alert">
+        <strong>Error:</strong> {{.StatusError}}
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+    {{end}}
+</div>
+
+<div id="cleanup-report-container" aria-live="polite"{{if not .CleanupReport}} hidden{{end}}>
+    {{if .CleanupReport}}
+    {{$alertVariant := "alert-info"}}
+    {{$alertRole := "status"}}
+    {{if or .CleanupReport.StoppedEarly .CleanupReport.MoreRemaining}}
+        {{$alertVariant = "alert-warning"}}
+        {{$alertRole = "alert"}}
+    {{else if or (gt .CleanupReport.RawRowsDeleted 0) (gt .CleanupReport.AggregatedRowsDeleted 0)}}
+        {{$alertVariant = "alert-success"}}
+    {{end}}
+    <div class="row mb-4">
+        <div class="col">
+            <div class="alert {{$alertVariant}} alert-dismissible fade show mb-0" role="{{$alertRole}}">
+                <h2 class="h5 alert-heading">Orphaned Data Cleanup Report</h2>
+                <p class="mb-2">
+                    This batch found {{.CleanupReport.RawRowsFound | formatInt}} raw data rows and {{.CleanupReport.AggregatedRowsFound | formatInt}} aggregated data rows.
+                    Deleted {{.CleanupReport.RawRowsDeleted | formatInt}} raw data rows and {{.CleanupReport.AggregatedRowsDeleted | formatInt}} aggregated data rows.
+                </p>
+                {{if .CleanupReport.MoreRemaining}}
+                <p class="mb-2">
+                    The batch limit of {{.CleanupReport.BatchLimit | formatInt}} rows was reached, so more orphaned data may remain.
+                    Run cleanup again to continue.
+                </p>
+                {{end}}
+                {{if .CleanupReport.StoppedEarly}}
+                <p class="mb-2">
+                    Cleanup stopped early: {{.CleanupReport.StopReason}} Run cleanup again to continue.
+                </p>
+                {{end}}
+                {{if or .CleanupReport.RawData .CleanupReport.AggregatedData}}
+                <div class="row g-3 mt-1">
+                    <div class="col-md-6">
+                        <h3 class="h6">Raw Data Found In This Batch</h3>
+                        <div class="table-responsive">
+                            <table class="table table-sm mb-0">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Missing Target ID</th>
+                                        <th scope="col" class="text-end">Rows</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {{range .CleanupReport.RawData}}
+                                    <tr>
+                                        <td>{{.TargetID}}</td>
+                                        <td class="text-end font-monospace">{{.Count | formatInt}}</td>
+                                    </tr>
+                                    {{else}}
+                                    <tr>
+                                        <td colspan="2" class="text-body-secondary">No orphaned raw data found.</td>
+                                    </tr>
+                                    {{end}}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <h3 class="h6">Aggregated Data Found In This Batch</h3>
+                        <div class="table-responsive">
+                            <table class="table table-sm mb-0">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Missing Target ID</th>
+                                        <th scope="col">Window</th>
+                                        <th scope="col" class="text-end">Rows</th>
+                                        <th scope="col" class="text-end">Total Size</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {{range .CleanupReport.AggregatedData}}
+                                    <tr>
+                                        <td>{{.TargetID}}</td>
+                                        <td class="text-nowrap">{{.WindowSeconds | formatDuration}} <span class="text-body-secondary small">({{.WindowSeconds}}s)</span></td>
+                                        <td class="text-end font-monospace">{{.Count | formatInt}}</td>
+                                        <td class="text-end font-monospace text-nowrap">{{.TotalBytes | byteSize}}</td>
+                                    </tr>
+                                    {{else}}
+                                    <tr>
+                                        <td colspan="4" class="text-body-secondary">No orphaned aggregated data found.</td>
+                                    </tr>
+                                    {{end}}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
                 </div>
-                <div class="col-md-6">
-                    <h3 class="h6">Aggregated Data Found In This Batch</h3>
-                    <table class="table table-sm mb-0">
-                        <thead>
-                            <tr>
-                                <th>Missing Target ID</th>
-                                <th>Window (s)</th>
-                                <th>Rows</th>
-                                <th>Total Size</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {{range .CleanupReport.AggregatedData}}
-                            <tr>
-                                <td>{{.TargetID}}</td>
-                                <td>{{.WindowSeconds}}</td>
-                                <td>{{.Count}}</td>
-                                <td>{{.TotalBytes | byteSize}}</td>
-                            </tr>
-                            {{else}}
-                            <tr>
-                                <td colspan="4">No orphaned aggregated data found.</td>
-                            </tr>
-                            {{end}}
-                        </tbody>
-                    </table>
-                </div>
+                {{else}}
+                <p class="mb-0">No orphaned raw or aggregated data was found.</p>
+                {{end}}
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
-            {{else}}
-            <p class="mb-0">No orphaned raw or aggregated data was found.</p>
-            {{end}}
         </div>
     </div>
+    {{end}}
 </div>
-{{end}}
 
 <div class="row mb-4">
     <div class="col">
         <div class="card">
             <div class="card-header">
-                Maintenance
+                <h2 class="h6 mb-0">Maintenance</h2>
             </div>
-            <div class="card-body">
-                <form method="POST" action="/status/cleanup-orphaned-data">
-                    <button type="submit" class="btn btn-warning">Clean Up Orphaned Data</button>
+            <div class="card-body d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
+                <div>
+                    <h3 class="h6 mb-1">Orphaned Data Cleanup</h3>
+                    <p class="text-body-secondary small mb-0">
+                        Removes raw and aggregated measurement rows belonging to targets that have already been deleted.
+                        Cleanup runs in batches of up to 100,000 rows per table and may take up to 50 seconds under heavy database load.
+                    </p>
+                </div>
+                <form id="cleanup-form" method="POST" action="/status/cleanup-orphaned-data" class="flex-shrink-0">
+                    <button id="cleanup-submit-btn" type="submit" class="btn btn-warning">
+                        <span class="vt-btn-spinner spinner-border spinner-border-sm me-1 d-none" role="status" aria-hidden="true"></span>
+                        <span class="vt-btn-label">Clean Up Orphaned Data</span>
+                    </button>
                 </form>
             </div>
         </div>
     </div>
 </div>
 
-<div class="row mb-4">
+<div class="row g-4 mb-4">
     <div class="col-md-6">
-        <div class="card">
+        <div class="card h-100">
             <div class="card-header">
-                Database Statistics
+                <h2 class="h6 mb-0">Database Statistics</h2>
             </div>
             <div class="card-body">
-                <table class="table table-sm">
+                <table class="table table-sm mb-0">
                     <tbody>
                         <tr>
-                            <td>Database Size</td>
-                            <td>{{.DBSizeString}}</td>
+                            <th scope="row" class="fw-normal text-body-secondary">Database Size</th>
+                            <td id="stat-db-size" class="text-end font-monospace">{{.DBSizeString}}</td>
                         </tr>
                         <tr>
-                            <td>Page Count</td>
-                            <td>{{.PageCount}}</td>
+                            <th scope="row" class="fw-normal text-body-secondary">Page Count</th>
+                            <td id="stat-page-count" class="text-end font-monospace">{{.PageCount | formatInt}}</td>
                         </tr>
                         <tr>
-                            <td>Page Size</td>
-                            <td>{{.PageSize}} bytes</td>
+                            <th scope="row" class="fw-normal text-body-secondary">Page Size</th>
+                            <td id="stat-page-size" class="text-end font-monospace">{{.PageSize | formatInt}} bytes</td>
                         </tr>
                         <tr>
-                            <td>Freelist Count</td>
-                            <td>{{.FreelistCount}}</td>
+                            <th scope="row" class="fw-normal text-body-secondary">Freelist Count</th>
+                            <td id="stat-freelist-count" class="text-end font-monospace">{{.FreelistCount | formatInt}}{{if gt .FreelistCount 0}} <span class="text-body-secondary small">({{.ReclaimableBytes | byteSize}} reclaimable)</span>{{end}}</td>
                         </tr>
                     </tbody>
                 </table>
@@ -135,20 +168,20 @@
         </div>
     </div>
     <div class="col-md-6">
-        <div class="card">
+        <div class="card h-100">
             <div class="card-header">
-                Raw Data Statistics
+                <h2 class="h6 mb-0">Raw Data Statistics</h2>
             </div>
             <div class="card-body">
-                <table class="table table-sm">
+                <table class="table table-sm mb-0">
                     <tbody>
                         <tr>
-                            <td>Row Count</td>
-                            <td>{{.RawStats.Count}}</td>
+                            <th scope="row" class="fw-normal text-body-secondary">Row Count</th>
+                            <td id="stat-raw-count" class="text-end font-monospace">{{.RawStats.Count | formatInt}}</td>
                         </tr>
                         <tr>
-                            <td>Estimated Size</td>
-                            <td>{{.RawStats.TotalBytes | byteSize}}</td>
+                            <th scope="row" class="fw-normal text-body-secondary">Estimated Size</th>
+                            <td id="stat-raw-size" class="text-end font-monospace">{{.RawStats.TotalBytes | byteSize}}</td>
                         </tr>
                     </tbody>
                 </table>
@@ -157,52 +190,415 @@
     </div>
 </div>
 
-<div class="row">
+<div class="row mb-4">
     <div class="col">
         <div class="card">
             <div class="card-header">
-                TDigest Storage Stats
+                <h2 class="h6 mb-0">TDigest Storage Stats</h2>
             </div>
             <div class="card-body">
-                <table class="table table-striped table-hover">
-                    <thead>
-                        <tr>
-                            <th>Target</th>
-                            <th>Window (s)</th>
-                            <th>Retention</th>
-                            <th>Count</th>
-                            <th>Total Size</th>
-                            <th>Avg Size/Blob</th>
-                            <th>Est. Total Size</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {{range .TDigestStats}}
-                        <tr>
-                            <td>{{.TargetName}}</td>
-                            <td>{{.WindowSeconds}}</td>
-                            <td>{{.RetentionSeconds | formatDuration}}</td>
-                            <td>{{.Count}}</td>
-                            <td>{{.TotalBytes | byteSize}}</td>
-                            <td>{{.AvgBytes | printf "%.2f"}} bytes</td>
-                            <td>{{.EstimatedTotalBytes | byteSize}}</td>
-                        </tr>
-                        {{end}}
-                    </tbody>
-                </table>
+                <div class="table-responsive">
+                    <table class="table table-striped table-hover align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th scope="col">Target</th>
+                                <th scope="col">Window</th>
+                                <th scope="col">Retention</th>
+                                <th scope="col" class="text-end">Count</th>
+                                <th scope="col" class="text-end">Total Size</th>
+                                <th scope="col" class="text-end">Avg Size/Blob</th>
+                                <th scope="col" class="text-end">Est. Total Size</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tdigest-stats-tbody">
+                            {{range .TDigestStats}}
+                            <tr>
+                                <td><a href="/graph/{{.TargetID}}">{{.TargetName}}</a></td>
+                                <td class="text-nowrap">{{.WindowSeconds | formatDuration}} <span class="text-body-secondary small">({{.WindowSeconds}}s)</span></td>
+                                <td class="text-nowrap">{{.RetentionSeconds | formatDuration}}</td>
+                                <td class="text-end font-monospace">{{.Count | formatInt}}</td>
+                                <td class="text-end font-monospace text-nowrap">{{.TotalBytes | byteSize}}</td>
+                                <td class="text-end font-monospace text-nowrap">{{.AvgBytes | printf "%.2f"}} bytes</td>
+                                <td class="text-end font-monospace text-nowrap">{{.EstimatedTotalBytes | byteSize}}</td>
+                            </tr>
+                            {{else}}
+                            <tr>
+                                <td colspan="7" class="text-center text-body-secondary py-4">No aggregated rollup data recorded yet.</td>
+                            </tr>
+                            {{end}}
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
     </div>
 </div>
 
-<div class="mt-4 text-center text-muted small">
-    Status Generation Timings:
-    DBSize: {{.Timings.DBSize}} &bull;
-    PageCount: {{.Timings.PageCount}} &bull;
-    PageSize: {{.Timings.PageSize}} &bull;
-    FreelistCount: {{.Timings.FreelistCount}} &bull;
-    TDigestStats: {{.Timings.TDigestStats}} &bull;
-    RawStats: {{.Timings.RawStats}}
+<div class="mt-3 text-body-secondary small">
+    <details class="d-inline-block">
+        <summary class="user-select-none">Status Generation Timings</summary>
+        <dl id="status-timings-list" class="row row-cols-auto g-2 mt-2 mb-0 font-monospace">
+            <div class="col"><dt class="d-inline fw-normal">DBSize:</dt> <dd class="d-inline mb-0" data-timing="dbSize">{{.Timings.DBSize}}</dd></div>
+            <div class="col"><dt class="d-inline fw-normal">PageCount:</dt> <dd class="d-inline mb-0" data-timing="pageCount">{{.Timings.PageCount}}</dd></div>
+            <div class="col"><dt class="d-inline fw-normal">PageSize:</dt> <dd class="d-inline mb-0" data-timing="pageSize">{{.Timings.PageSize}}</dd></div>
+            <div class="col"><dt class="d-inline fw-normal">FreelistCount:</dt> <dd class="d-inline mb-0" data-timing="freelistCount">{{.Timings.FreelistCount}}</dd></div>
+            <div class="col"><dt class="d-inline fw-normal">TDigestStats:</dt> <dd class="d-inline mb-0" data-timing="tdigestStats">{{.Timings.TDigestStats}}</dd></div>
+            <div class="col"><dt class="d-inline fw-normal">RawStats:</dt> <dd class="d-inline mb-0" data-timing="rawStats">{{.Timings.RawStats}}</dd></div>
+        </dl>
+    </details>
 </div>
+
+<script>
+(() => {
+    'use strict';
+
+    const form = document.getElementById('cleanup-form');
+    const submitBtn = document.getElementById('cleanup-submit-btn');
+    const errorContainer = document.getElementById('status-error-container');
+    const reportContainer = document.getElementById('cleanup-report-container');
+
+    if (!form || !submitBtn) return;
+
+    const spinnerEl = submitBtn.querySelector('.vt-btn-spinner');
+    const labelEl = submitBtn.querySelector('.vt-btn-label');
+    const defaultLabel = labelEl ? labelEl.textContent : 'Clean Up Orphaned Data';
+    let isRunning = false;
+
+    function formatInt(value) {
+        const num = Number(value);
+        if (!Number.isFinite(num)) return String(value ?? '0');
+        return Math.trunc(num).toLocaleString('en-US');
+    }
+
+    function formatByteSize(bytes) {
+        const b = Number(bytes) || 0;
+        const unit = 1024;
+        if (b < unit) return `${Math.trunc(b)} B`;
+        let div = unit;
+        let exp = 0;
+        for (let n = Math.floor(b / unit); n >= unit && exp < 5; n = Math.floor(n / unit)) {
+            div *= unit;
+            exp++;
+        }
+        return `${(b / div).toFixed(1)} ${'KMGTPE'[exp]}iB`;
+    }
+
+    function formatDuration(seconds) {
+        const s = Number(seconds) || 0;
+        if (s <= 0) return '-';
+        const minute = 60;
+        const hour = 60 * minute;
+        const day = 24 * hour;
+        const month = 30 * day;
+        const year = 365 * day;
+        const fmt = (val, unit) => (Number.isInteger(val) ? `${val}${unit}` : `${val.toFixed(1)}${unit}`);
+        if (s >= year) return fmt(s / year, 'y');
+        if (s >= month) return fmt(s / month, 'mo');
+        if (s >= day) return fmt(s / day, 'd');
+        if (s >= hour) return fmt(s / hour, 'h');
+        if (s >= minute) return fmt(s / minute, 'm');
+        return `${Math.trunc(s)}s`;
+    }
+
+    function setBusy(busy) {
+        isRunning = busy;
+        submitBtn.disabled = busy;
+        if (busy) {
+            submitBtn.setAttribute('aria-busy', 'true');
+        } else {
+            submitBtn.removeAttribute('aria-busy');
+        }
+        if (spinnerEl) {
+            spinnerEl.classList.toggle('d-none', !busy);
+        }
+        if (labelEl) {
+            labelEl.textContent = busy ? 'Cleaning up...' : defaultLabel;
+        }
+    }
+
+    function showError(message) {
+        if (!errorContainer) return;
+        VaporTrailUI.showInlineAlert(errorContainer, message, {
+            variant: 'danger',
+            title: 'Error:',
+            dismissible: true
+        });
+        const alertEl = errorContainer.querySelector('.alert');
+        if (alertEl) {
+            alertEl.classList.add('mb-0');
+        }
+        errorContainer.hidden = false;
+    }
+
+    function clearError() {
+        if (!errorContainer) return;
+        VaporTrailUI.clearInlineAlert(errorContainer);
+        errorContainer.hidden = true;
+    }
+
+    function renderCleanupReport(report) {
+        if (!reportContainer || !report) return;
+
+        const rawRowsFound = Number(report.RawRowsFound) || 0;
+        const aggRowsFound = Number(report.AggregatedRowsFound) || 0;
+        const rawRowsDeleted = Number(report.RawRowsDeleted) || 0;
+        const aggRowsDeleted = Number(report.AggregatedRowsDeleted) || 0;
+        const batchLimit = Number(report.BatchLimit) || 0;
+        const rawData = Array.isArray(report.RawData) ? report.RawData : [];
+        const aggData = Array.isArray(report.AggregatedData) ? report.AggregatedData : [];
+
+        let alertVariant = 'alert-info';
+        let alertRole = 'status';
+        if (report.StoppedEarly || report.MoreRemaining) {
+            alertVariant = 'alert-warning';
+            alertRole = 'alert';
+        } else if (rawRowsDeleted > 0 || aggRowsDeleted > 0) {
+            alertVariant = 'alert-success';
+        }
+
+        let extraParagraphs = '';
+        if (report.MoreRemaining) {
+            extraParagraphs += `
+                <p class="mb-2">
+                    The batch limit of ${VaporTrail.escapeHTML(formatInt(batchLimit))} rows was reached, so more orphaned data may remain.
+                    Run cleanup again to continue.
+                </p>`;
+        }
+        if (report.StoppedEarly) {
+            extraParagraphs += `
+                <p class="mb-2">
+                    Cleanup stopped early: ${VaporTrail.escapeHTML(report.StopReason || '')} Run cleanup again to continue.
+                </p>`;
+        }
+
+        let detailsHtml = '<p class="mb-0">No orphaned raw or aggregated data was found.</p>';
+        if (rawData.length > 0 || aggData.length > 0) {
+            const rawRowsHtml = rawData.length > 0
+                ? rawData.map((row) => `
+                    <tr>
+                        <td>${VaporTrail.escapeHTML(String(row.TargetID))}</td>
+                        <td class="text-end font-monospace">${VaporTrail.escapeHTML(formatInt(row.Count))}</td>
+                    </tr>`).join('')
+                : '<tr><td colspan="2" class="text-body-secondary">No orphaned raw data found.</td></tr>';
+
+            const aggRowsHtml = aggData.length > 0
+                ? aggData.map((row) => {
+                    const winSec = Number(row.WindowSeconds) || 0;
+                    return `
+                        <tr>
+                            <td>${VaporTrail.escapeHTML(String(row.TargetID))}</td>
+                            <td class="text-nowrap">${VaporTrail.escapeHTML(formatDuration(winSec))} <span class="text-body-secondary small">(${VaporTrail.escapeHTML(String(winSec))}s)</span></td>
+                            <td class="text-end font-monospace">${VaporTrail.escapeHTML(formatInt(row.Count))}</td>
+                            <td class="text-end font-monospace text-nowrap">${VaporTrail.escapeHTML(formatByteSize(row.TotalBytes))}</td>
+                        </tr>`;
+                }).join('')
+                : '<tr><td colspan="4" class="text-body-secondary">No orphaned aggregated data found.</td></tr>';
+
+            detailsHtml = `
+                <div class="row g-3 mt-1">
+                    <div class="col-md-6">
+                        <h3 class="h6">Raw Data Found In This Batch</h3>
+                        <div class="table-responsive">
+                            <table class="table table-sm mb-0">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Missing Target ID</th>
+                                        <th scope="col" class="text-end">Rows</th>
+                                    </tr>
+                                </thead>
+                                <tbody>${rawRowsHtml}</tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <h3 class="h6">Aggregated Data Found In This Batch</h3>
+                        <div class="table-responsive">
+                            <table class="table table-sm mb-0">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Missing Target ID</th>
+                                        <th scope="col">Window</th>
+                                        <th scope="col" class="text-end">Rows</th>
+                                        <th scope="col" class="text-end">Total Size</th>
+                                    </tr>
+                                </thead>
+                                <tbody>${aggRowsHtml}</tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>`;
+        }
+
+        reportContainer.innerHTML = `
+            <div class="row mb-4">
+                <div class="col">
+                    <div class="alert ${alertVariant} alert-dismissible fade show mb-0" role="${alertRole}">
+                        <h2 class="h5 alert-heading">Orphaned Data Cleanup Report</h2>
+                        <p class="mb-2">
+                            This batch found ${VaporTrail.escapeHTML(formatInt(rawRowsFound))} raw data rows and ${VaporTrail.escapeHTML(formatInt(aggRowsFound))} aggregated data rows.
+                            Deleted ${VaporTrail.escapeHTML(formatInt(rawRowsDeleted))} raw data rows and ${VaporTrail.escapeHTML(formatInt(aggRowsDeleted))} aggregated data rows.
+                        </p>
+                        ${extraParagraphs}
+                        ${detailsHtml}
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                    </div>
+                </div>
+            </div>`;
+        reportContainer.hidden = false;
+    }
+
+    function refreshStats(payload) {
+        if (!payload || payload.statsRefreshed === false) return;
+
+        const dbSizeEl = document.getElementById('stat-db-size');
+        const pageCountEl = document.getElementById('stat-page-count');
+        const pageSizeEl = document.getElementById('stat-page-size');
+        const freelistEl = document.getElementById('stat-freelist-count');
+        const rawCountEl = document.getElementById('stat-raw-count');
+        const rawSizeEl = document.getElementById('stat-raw-size');
+        const tdigestBody = document.getElementById('tdigest-stats-tbody');
+
+        if (dbSizeEl && typeof payload.dbSizeString === 'string') {
+            dbSizeEl.textContent = payload.dbSizeString;
+        }
+        if (pageCountEl && payload.pageCount !== undefined) {
+            pageCountEl.textContent = formatInt(payload.pageCount);
+        }
+        if (pageSizeEl && payload.pageSize !== undefined) {
+            pageSizeEl.textContent = `${formatInt(payload.pageSize)} bytes`;
+        }
+        if (freelistEl && payload.freelistCount !== undefined) {
+            const count = Number(payload.freelistCount) || 0;
+            const reclaimable = Number(payload.reclaimableBytes) || 0;
+            if (count > 0) {
+                freelistEl.innerHTML = `${VaporTrail.escapeHTML(formatInt(count))} <span class="text-body-secondary small">(${VaporTrail.escapeHTML(formatByteSize(reclaimable))} reclaimable)</span>`;
+            } else {
+                freelistEl.textContent = formatInt(count);
+            }
+        }
+        if (payload.rawStats) {
+            if (rawCountEl) {
+                rawCountEl.textContent = formatInt(payload.rawStats.Count);
+            }
+            if (rawSizeEl) {
+                rawSizeEl.textContent = formatByteSize(payload.rawStats.TotalBytes);
+            }
+        }
+        if (tdigestBody && Array.isArray(payload.tdigestStats)) {
+            if (payload.tdigestStats.length === 0) {
+                tdigestBody.innerHTML = '<tr><td colspan="7" class="text-center text-body-secondary py-4">No aggregated rollup data recorded yet.</td></tr>';
+            } else {
+                tdigestBody.innerHTML = payload.tdigestStats.map((stat) => {
+                    const winSec = Number(stat.WindowSeconds) || 0;
+                    const avgBytes = Number(stat.AvgBytes) || 0;
+                    const targetHref = `/graph/${encodeURIComponent(String(stat.TargetID))}`;
+                    return `
+                        <tr>
+                            <td><a href="${VaporTrail.escapeHTML(targetHref)}">${VaporTrail.escapeHTML(stat.TargetName)}</a></td>
+                            <td class="text-nowrap">${VaporTrail.escapeHTML(formatDuration(winSec))} <span class="text-body-secondary small">(${VaporTrail.escapeHTML(String(winSec))}s)</span></td>
+                            <td class="text-nowrap">${VaporTrail.escapeHTML(formatDuration(stat.RetentionSeconds))}</td>
+                            <td class="text-end font-monospace">${VaporTrail.escapeHTML(formatInt(stat.Count))}</td>
+                            <td class="text-end font-monospace text-nowrap">${VaporTrail.escapeHTML(formatByteSize(stat.TotalBytes))}</td>
+                            <td class="text-end font-monospace text-nowrap">${VaporTrail.escapeHTML(avgBytes.toFixed(2))} bytes</td>
+                            <td class="text-end font-monospace text-nowrap">${VaporTrail.escapeHTML(formatByteSize(stat.EstimatedTotalBytes))}</td>
+                        </tr>`;
+                }).join('');
+            }
+        }
+        if (payload.timings && typeof payload.timings === 'object') {
+            const timingsList = document.getElementById('status-timings-list');
+            if (timingsList) {
+                const timingKeys = ['dbSize', 'pageCount', 'pageSize', 'freelistCount', 'tdigestStats', 'rawStats'];
+                for (const key of timingKeys) {
+                    const val = payload.timings[key];
+                    const dd = timingsList.querySelector(`[data-timing="${key}"]`);
+                    if (dd && typeof val === 'string') {
+                        dd.textContent = val;
+                    }
+                }
+            }
+        }
+    }
+
+    if (reportContainer) {
+        reportContainer.addEventListener('closed.bs.alert', () => {
+            reportContainer.innerHTML = '';
+            reportContainer.hidden = true;
+        });
+    }
+
+    if (errorContainer) {
+        errorContainer.addEventListener('closed.bs.alert', () => {
+            errorContainer.innerHTML = '';
+            errorContainer.hidden = true;
+        });
+    }
+
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (isRunning) return;
+        isRunning = true;
+
+        let confirmed = false;
+        try {
+            confirmed = await VaporTrailUI.confirmAction({
+                title: 'Clean Up Orphaned Data',
+                message: 'Scan for and permanently delete raw and aggregated rows belonging to deleted targets?',
+                details: 'Cleanup runs in batches of up to 100,000 rows per table and may take up to 50 seconds under heavy database load.',
+                confirmLabel: 'Clean Up Orphaned Data',
+                cancelLabel: 'Cancel',
+                confirmVariant: 'warning'
+            });
+        } catch (_confirmErr) {
+            isRunning = false;
+            return;
+        }
+        if (!confirmed) {
+            isRunning = false;
+            return;
+        }
+
+        clearError();
+        setBusy(true);
+
+        try {
+            const actionUrl = form.getAttribute('action') || '/status/cleanup-orphaned-data';
+            const res = await fetch(actionUrl, {
+                method: 'POST',
+                headers: {
+                    'Accept': 'application/json'
+                }
+            });
+
+            let payload = null;
+            try {
+                payload = await res.json();
+            } catch (_parseErr) {
+                payload = null;
+            }
+
+            if (!res.ok) {
+                const msg = (payload && typeof payload.error === 'string' && payload.error)
+                    ? payload.error
+                    : `Cleanup request failed (HTTP ${res.status}).`;
+                showError(msg);
+                return;
+            }
+
+            if (payload && payload.statusError) {
+                showError(payload.statusError);
+            }
+            if (payload && payload.report) {
+                renderCleanupReport(payload.report);
+            }
+            refreshStats(payload);
+        } catch (_err) {
+            showError('Failed to reach the server while running orphaned data cleanup. Please try again.');
+        } finally {
+            setBusy(false);
+        }
+    });
+})();
+</script>
 
 {{template "footer" .}}
