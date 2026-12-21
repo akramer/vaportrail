@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -765,45 +767,132 @@ func (s *Server) statusPageData(cleanupReport *db.OrphanedDataCleanupReport) (St
 	}, nil
 }
 
+func computeETag(data []byte) string {
+	sum := sha256.Sum256(data)
+	return fmt.Sprintf("\"%x\"", sum)
+}
+
+func ifNoneMatchMatches(values []string, etag string) bool {
+	target := strings.TrimPrefix(etag, "W/")
+	for _, raw := range values {
+		s := raw
+		for len(s) > 0 {
+			s = strings.TrimLeft(s, " \t,")
+			if s == "" {
+				break
+			}
+			if s[0] == '*' {
+				rest := strings.TrimLeft(s[1:], " \t")
+				if rest == "" || rest[0] == ',' {
+					return true
+				}
+				if idx := strings.IndexByte(s, ','); idx >= 0 {
+					s = s[idx+1:]
+					continue
+				}
+				break
+			}
+
+			candidate := s
+			if strings.HasPrefix(candidate, "W/") {
+				candidate = candidate[2:]
+			}
+			if len(candidate) == 0 || candidate[0] != '"' {
+				if idx := strings.IndexByte(s, ','); idx >= 0 {
+					s = s[idx+1:]
+					continue
+				}
+				break
+			}
+
+			endQuote := strings.IndexByte(candidate[1:], '"')
+			if endQuote < 0 {
+				break
+			}
+			quoted := candidate[:endQuote+2]
+			consumed := len(s) - len(candidate) + endQuote + 2
+			rest := strings.TrimLeft(s[consumed:], " \t")
+			if (rest == "" || rest[0] == ',') && quoted == target {
+				return true
+			}
+			s = s[consumed:]
+		}
+	}
+	return false
+}
+
+func staticContentType(assetPath string) string {
+	switch strings.ToLower(path.Ext(assetPath)) {
+	case ".js":
+		return "application/javascript"
+	case ".css":
+		return "text/css"
+	case ".png":
+		return "image/png"
+	case ".svg":
+		return "image/svg+xml"
+	case ".ico":
+		return "image/x-icon"
+	case ".woff2":
+		return "font/woff2"
+	case ".map":
+		return "application/json"
+	default:
+		return ""
+	}
+}
+
+func (s *Server) serveStaticAsset(w http.ResponseWriter, r *http.Request, data []byte, contentType, cacheControl string) {
+	etag := computeETag(data)
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", cacheControl)
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+
+	if ifNoneMatchMatches(r.Header.Values("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
+	w.Write(data)
+}
+
 func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
 	data, err := staticFS.ReadFile("static/favicon.png")
 	if err != nil {
 		http.Error(w, "Favicon not found", http.StatusNotFound)
 		return
 	}
-	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "public, max-age=604800") // Cache for 1 week
-	w.Write(data)
+	s.serveStaticAsset(w, r, data, "image/png", "public, max-age=604800") // Cache for 1 week
 }
 
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	// Get the path after /static/
-	path := chi.URLParam(r, "*")
-	if path == "" {
+	rawPath := chi.URLParam(r, "*")
+	if rawPath == "" || strings.Contains(rawPath, "..") || strings.Contains(rawPath, "\\") {
 		http.Error(w, "Not found", http.StatusNotFound)
 		return
 	}
 
-	data, err := staticFS.ReadFile("static/" + path)
+	cleaned := path.Clean(rawPath)
+	if cleaned == "" || cleaned == "." || strings.HasPrefix(cleaned, "/") || strings.HasPrefix(cleaned, "..") || strings.Contains(cleaned, "..") {
+		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+
+	data, err := staticFS.ReadFile("static/" + cleaned)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
 		return
 	}
 
-	// Set Content-Type based on file extension
-	switch {
-	case len(path) > 3 && path[len(path)-3:] == ".js":
-		w.Header().Set("Content-Type", "application/javascript")
-	case len(path) > 4 && path[len(path)-4:] == ".css":
-		w.Header().Set("Content-Type", "text/css")
-	case len(path) > 4 && path[len(path)-4:] == ".png":
-		w.Header().Set("Content-Type", "image/png")
-	case len(path) > 4 && path[len(path)-4:] == ".svg":
-		w.Header().Set("Content-Type", "image/svg+xml")
+	contentType := staticContentType(cleaned)
+	if contentType == "" {
+		contentType = http.DetectContentType(data)
 	}
 
-	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate") // No caching for development
-	w.Write(data)
+	s.serveStaticAsset(w, r, data, contentType, "public, max-age=3600")
 }
 
 // Dashboard API handlers
